@@ -547,3 +547,42 @@ def test_a_key_in_the_config_file_never_reaches_the_paradata(remote_client_env, 
         text = path.read_text(encoding="utf-8")
         assert "sk-from-the-config" not in text
         assert json.loads(text)["config"]["model"] == "test/model"
+
+
+def test_a_partly_failed_document_writes_nothing_and_fails_the_run(
+    remote_client_env, stub_llm, monkeypatch
+):
+    """D13 (atrium-project#84), as the service answers an error: one failed row fails the document,
+    the rows that succeeded included. No `*_enriched.json`, the document skipped, exit 1."""
+    env = remote_client_env
+    stub_llm(openrouter_client)
+    _stub_line_level(
+        monkeypatch,
+        [{"page": "1", "line": 1, "extracted_keywords_en": ["church"]}],
+        attempted=2,
+        skipped_error=1,
+    )
+
+    with pytest.raises(SystemExit) as excinfo:
+        openrouter_client.main(
+            [
+                "--config",
+                str(env.config),
+                "--input",
+                str(env.teitok),
+                "--output-dir",
+                str(env.output_dir),
+                "--model",
+                "test/model",
+                "--api-key",
+                "test-key",
+            ]
+        )
+    assert excinfo.value.code == 1
+    assert not (env.output_dir / f"{env.doc_id}_enriched.json").exists()
+    (paradata,) = (env.root / "paradata").glob("*.json")
+    record = json.loads(paradata.read_text(encoding="utf-8"))
+    assert not record["outputs"]
+    assert [entry["reason"] for entry in record["skipped_files_detail"]] == [
+        "Inference failed; an incomplete document writes nothing."
+    ]

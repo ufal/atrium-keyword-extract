@@ -865,11 +865,8 @@ async def _run(
             "or ask for kind=statistical.",
         )
     if statistical and method == "legacy" and not doc.lemmas:
-        raise HTTPException(
-            422,
-            "The legacy (KER) method counts lemmas, and the input has none: send nlp-enrich's CoNLL-U or "
-            "TEITOK file as `file`, a record with `lines[].lemma` and `lines[].upos`, or another method.",
-        )
+        # The command line fails such a document with the same message (keywords.KER_NEEDS_LEMMAS).
+        raise HTTPException(422, kw.KER_NEEDS_LEMMAS)
     if not _semaphore.take():
         raise busy(
             f"Server busy: all {MAX_CONCURRENT_REQUESTS.get()} extraction slots are taken "
@@ -878,6 +875,12 @@ async def _run(
         )
     engine = _controlled if (controlled and ready) else None
     config: Dict[str, Any] = {"kind": kind, "method": method, "num_keywords": num_keywords}
+    if statistical:
+        # The statistical settings under the command line's keys, from the same builder
+        # (keywords.statistical_settings, atrium-project#84): KeyBERT's model, MMR and diversity,
+        # the n-gram length and the language, which shaped the keywords as much as the method did.
+        config.update(kw.statistical_settings(method, num_keywords, lang, per_page=per_page))
+        config["kind"] = kind
     if engine is not None:
         config.update({"backend": engine["backend"], "model": engine["model"]})
     pd = ParadataLogger(PROGRAM, config, paradata_dir=None, config_dir=str(_ROOT))

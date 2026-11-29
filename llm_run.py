@@ -594,6 +594,9 @@ def main(config_path: str = "llm_config.txt", download: Optional[List[str]] = No
         total_processed = 0
         total_errors = 0
         total_aborted = 0
+        # Documents whose pass failed (an inference error, an abort) or raised: each writes
+        # nothing, and any of them fails the run (D13, atrium-project#84).
+        failed_docs: list = []
         total_input_tokens = 0
         total_output_tokens = 0
         total_inference_seconds = 0.0
@@ -683,7 +686,15 @@ def main(config_path: str = "llm_config.txt", download: Optional[List[str]] = No
                     f"errors={doc_stats['skipped_error']}" + (" [ABORTED]" if was_aborted else "")
                 )
 
-                if enriched_results:
+                if was_aborted or doc_stats.get("skipped_error"):
+                    # An incomplete pass writes nothing, results for the other lines included, as
+                    # the service answers an error (D13); the abort marker below says why.
+                    print(f"  -> nothing written for {input_file.name}: the inference failed")
+                    logger.log_skip(
+                        input_file.name, "Inference failed; an incomplete document writes nothing."
+                    )
+                    failed_docs.append(input_file.name)
+                elif enriched_results:
                     with open(out_file, "w", encoding="utf-8") as out_f:
                         json.dump(enriched_results, out_f, indent=4, ensure_ascii=False)
                     # The document read and the keywords written, by file name and SHA-512.
@@ -693,10 +704,7 @@ def main(config_path: str = "llm_config.txt", download: Optional[List[str]] = No
                     logger.log_success("json", count=1)
                     logger.log_document_success()
                 else:
-                    logger.log_skip(
-                        input_file.name,
-                        "No lines passed quality filter or all inference calls failed.",
-                    )
+                    logger.log_skip(input_file.name, "No lines passed the quality filter.")
 
                 if was_aborted:
                     _write_abort_marker(
@@ -710,6 +718,7 @@ def main(config_path: str = "llm_config.txt", download: Optional[List[str]] = No
             except Exception as exc:
                 print(f"  Critical error on {input_file.name}: {exc}")
                 logger.log_skip(input_file.name, str(exc))
+                failed_docs.append(input_file.name)
 
             finally:
                 if BACKEND == "transformers" and not is_gguf:
@@ -735,6 +744,8 @@ def main(config_path: str = "llm_config.txt", download: Optional[List[str]] = No
             f"    avg speed:               {_avg_in:.0f} in tok/s, {_avg_out:.0f} out tok/s"
         )
         logger.finalize(input_total=len(input_files))  # CHANGED
+        if failed_docs:
+            sys.exit(1)
 
 
 if __name__ == "__main__":
