@@ -1,9 +1,15 @@
-"""keywords.py — Keyword extraction from CoNLL-U files.
+"""keywords.py — Keyword extraction from CoNLL-U, TEITOK, records, line tables and plain text.
+
+The inputs are read by ``kw_inputs.py``, as ``POST /extract_keywords`` reads its ``file`` and
+``document_json`` parts (atrium-project#72): a folder may hold nlp-enrich's ``*.conllu`` and
+``*.teitok.xml``, ATRIUM records (``*.document.json``), line tables (``*.csv``) and ``*.txt``.
+``--per-page`` adds each page's keywords when the input has pages; ``--document-json-out-dir``
+writes them into the record's ``keywords`` block, through the service's record writer.
 
 Three extraction backends are supported, selected via ``--method``:
 
     legacy   Original KER lemma-frequency approach (no extra dependencies).
-             Counts NOUN/PROPN/ADJ lemmas extracted from UDPipe CoNLL-U output;
+             Counts NOUN/PROPN/ADJ lemmas (from CoNLL-U, TEITOK, or a record's lemmas);
              score = raw occurrence count.  This is the approach used in the
              original ATRIUM pipeline and requires no external packages beyond
              the standard library.
@@ -52,9 +58,9 @@ from collections import Counter  # noqa: E402
 from concurrent.futures import ProcessPoolExecutor, as_completed  # noqa: E402
 from typing import List, Optional, Tuple, Union  # noqa: E402
 
+import kw_inputs  # noqa: E402
 import tool_limits  # noqa: E402
 from api_util.teitok_read import (  # noqa: E402
-    doc_id_from_path,
     read_teitok_text,
     read_teitok_tokens,
 )
@@ -77,6 +83,7 @@ class KeywordBackendError(RuntimeError):
 DEFAULT_INPUT_DIR = "data_samples/UDP"
 DEFAULT_OUTPUT_FILE = "data_samples/keywords_summary_{method}.csv"
 DEFAULT_PER_DOC_OUT_DIR = "data_samples/KW_PER_DOC_{METHOD}"
+DEFAULT_PER_PAGE_OUT_DIR = "data_samples/KW_PER_PAGE_{METHOD}"
 DEFAULT_METHOD = "keybert"
 DEFAULT_NUM_KEYWORDS = 20
 DEFAULT_LANG = "cs"
@@ -98,6 +105,7 @@ if _config_file.exists():
         DEFAULT_INPUT_DIR = _sec.get("INPUT_DIR", DEFAULT_INPUT_DIR)
         DEFAULT_OUTPUT_FILE = _sec.get("OUTPUT_FILE", DEFAULT_OUTPUT_FILE)
         DEFAULT_PER_DOC_OUT_DIR = _sec.get("PER_DOC_OUT_DIR", DEFAULT_PER_DOC_OUT_DIR)
+        DEFAULT_PER_PAGE_OUT_DIR = _sec.get("PER_PAGE_OUT_DIR", DEFAULT_PER_PAGE_OUT_DIR)
         DEFAULT_METHOD = _sec.get("METHOD", DEFAULT_METHOD)
         DEFAULT_LANG = _sec.get("LANG", DEFAULT_LANG)
         DEFAULT_KEYBERT_MODEL = _sec.get("KEYBERT_MODEL", DEFAULT_KEYBERT_MODEL)
@@ -117,27 +125,13 @@ if _config_file.exists():
 
 
 def _extract_surface_text_conllu(file_path: str) -> str:
-    """Reconstruct a plain-text string from a CoNLL-U file."""
-    parts: list[str] = []
+    """Reconstruct a plain-text string from a CoNLL-U file (``kw_inputs.conllu_text``)."""
     try:
         with open(file_path, "r", encoding="utf-8", errors="ignore") as fh:
-            for line in fh:
-                line = line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                cols = line.split("\t")
-                if len(cols) < 10:
-                    continue
-                tok_id = cols[0]
-                if "-" in tok_id or "." in tok_id:
-                    continue
-                form = cols[1]
-                misc = cols[9]
-                space = "" if "SpaceAfter=No" in misc else " "
-                parts.append(form + space)
+            return kw_inputs.conllu_text(fh)
     except Exception as exc:
         print(f"[Warning] Could not read surface text from {file_path}: {exc}", file=sys.stderr)
-    return "".join(parts).strip()
+        return ""
 
 
 def _extract_surface_text(file_path: str) -> str:
@@ -148,29 +142,14 @@ def _extract_surface_text(file_path: str) -> str:
 
 
 def _extract_lemmas_conllu(file_path: str) -> list[str]:
-    """Extract content-word lemmas from a CoNLL-U file for frequency counting."""
-    valid_pos = {"NOUN", "PROPN", "ADJ"}
-    lemmas: list[str] = []
+    """Extract content-word lemmas from a CoNLL-U file for frequency counting
+    (``kw_inputs.conllu_lemmas``)."""
     try:
         with open(file_path, "r", encoding="utf-8", errors="ignore") as fh:
-            for line in fh:
-                line = line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                cols = line.split("\t")
-                if len(cols) < 10:
-                    continue
-                tok_id = cols[0]
-                if "-" in tok_id or "." in tok_id:
-                    continue
-                lemma = cols[2]
-                upos = cols[3]
-                if upos in valid_pos and lemma != "_":
-                    if len(lemma) > 1 and lemma.isalpha():
-                        lemmas.append(lemma.lower())
+            return kw_inputs.conllu_lemmas(fh)
     except Exception as exc:
         print(f"[Warning] Could not read CoNLL-U file {file_path}: {exc}", file=sys.stderr)
-    return lemmas
+        return []
 
 
 def _extract_lemmas(file_path: str) -> list[str]:
@@ -179,7 +158,7 @@ def _extract_lemmas(file_path: str) -> list[str]:
         return [
             t["lemma"].lower()
             for t in read_teitok_tokens(file_path)
-            if t.get("upos") in {"NOUN", "PROPN", "ADJ"} and (t.get("lemma") or "").isalpha()
+            if t.get("upos") in kw_inputs.KER_POS and (t.get("lemma") or "").isalpha()
         ]
     return _extract_lemmas_conllu(file_path)
 
@@ -426,8 +405,8 @@ def _get_keybert_model(model_name: str):
 
 def keybert_window(kw_model) -> Tuple[object, Optional[int]]:
     """``(tokenizer, max_seq_length)`` of a loaded KeyBERT model's sentence encoder, or
-    ``(None, None)`` when it cannot say. A chunk longer than ``max_seq_length`` tokens is
-    embedded from its start only (atrium-project#53: tool_limits.keybert_max_seq_tokens)."""
+    ``(None, None)`` when it cannot say. A chunk longer than ``max_seq_length`` tokens is split
+    again until it fits (``_fit_to_window``; tool_limits.keybert_max_seq_tokens)."""
     encoder = getattr(getattr(kw_model, "model", None), "embedding_model", None)
     window = getattr(encoder, "max_seq_length", None)
     if not isinstance(window, int) or window <= 0:
@@ -445,21 +424,51 @@ def _chunk_words(words: List[str], size: int, overlap: int) -> List[str]:
     ]
 
 
-def _count_over_window(kw_model, chunks: List[str]) -> Tuple[int, Optional[int]]:
-    """How many ``chunks`` are longer than the encoder's token window, and the window."""
+def _fit_to_window(
+    kw_model, chunks: List[str], chunk_map: List[int]
+) -> Tuple[List[str], List[int], int, Optional[int]]:
+    """The chunks, each split again until it fits the encoder's token window.
+
+    A chunk longer than the window used to be embedded from its start only, its end cut
+    (``trimmed``). Since atrium-project#84 nothing is cut: such a chunk is halved by words
+    until every piece fits, the pieces keep the chunk's document, and their keywords are
+    merged with the rest (best score wins). Returns ``(chunks, map, re-split chunks,
+    window)``; with no tokenizer or window to measure by, the chunks come back unchanged.
+    """
     tokenizer, window = keybert_window(kw_model)
     if tokenizer is None or window is None:
-        return 0, window
-    try:
+        return chunks, chunk_map, 0, window
+
+    def fits(text: str) -> bool:
         # A token covers at most one word here, so a chunk of fewer words than the window
         # (less two for the special tokens) cannot be over it: only the others are tokenised.
-        return sum(
-            1
-            for chunk in chunks
-            if len(chunk.split()) > window - 2 and len(tokenizer(chunk)["input_ids"]) > window
-        ), window
-    except Exception:  # a tokenizer that cannot say must not fail the extraction
-        return 0, window
+        if len(text.split()) <= window - 2:
+            return True
+        try:
+            return len(tokenizer(text)["input_ids"]) <= window
+        except Exception:  # a tokenizer that cannot say must not fail the extraction
+            return True
+
+    out: List[str] = []
+    out_map: List[int] = []
+    resplit = 0
+    for chunk, doc_idx in zip(chunks, chunk_map, strict=True):
+        if fits(chunk):
+            out.append(chunk)
+            out_map.append(doc_idx)
+            continue
+        resplit += 1
+        pending = [chunk.split()]
+        while pending:
+            words = pending.pop(0)
+            text = " ".join(words)
+            if len(words) <= 1 or fits(text):
+                out.append(text)
+                out_map.append(doc_idx)
+            else:
+                middle = len(words) // 2
+                pending[0:0] = [words[:middle], words[middle:]]
+    return out, out_map, resplit, window
 
 
 def _extract_keybert(
@@ -477,8 +486,8 @@ def _extract_keybert(
     A document longer than ``KEYBERT_CHUNK_WORDS`` words is embedded in chunks that overlap
     by ``KEYBERT_CHUNK_OVERLAP`` words and its keywords merged (best score wins). With
     *limit_counts* (a dict), adds how many documents were chunked (``"split"``) and how
-    many chunks were longer than the encoder's token window (``"trimmed"``, and
-    ``"window"``) — the limits that shaped the result (atrium-project#53).
+    many chunks were split again to fit the encoder's token window (``"window_split"``, and
+    ``"window"``) — the limits that shaped the result (atrium-project#53, #84).
     """
     is_batch = isinstance(file_path, list)
     paths = file_path if is_batch else [file_path]
@@ -535,10 +544,10 @@ def _keybert_from_texts(
             all_chunks.append(text)
             doc_chunk_map.append(doc_idx)
 
+    all_chunks, doc_chunk_map, resplit, window = _fit_to_window(kw_model, all_chunks, doc_chunk_map)
     if limit_counts is not None:
-        over, window = _count_over_window(kw_model, all_chunks)
         limit_counts["split"] = limit_counts.get("split", 0) + chunked_docs
-        limit_counts["trimmed"] = limit_counts.get("trimmed", 0) + over
+        limit_counts["window_split"] = limit_counts.get("window_split", 0) + resplit
         if window is not None:
             limit_counts["window"] = window
 
@@ -594,6 +603,15 @@ _BACKENDS: dict = {
     "keybert": _extract_keybert,
 }
 
+#: The licensed components each method runs (`para_config.txt`), logged into the run's paradata by
+#: the command line and by the service alike (atrium-project#72): KeyBERT's embedding model weights
+#: are a component of their own.
+BACKEND_COMPONENTS: dict = {
+    "legacy": ("ker",),
+    "yake": ("yake",),
+    "keybert": ("keybert", "sentence_transformers", "keybert_model"),
+}
+
 
 def extract_keywords(
     file_path: Union[str, List[str]],
@@ -611,6 +629,42 @@ def extract_keywords(
         else:
             return [fn(p, num_keywords, **kwargs) for p in file_path]
     return fn(file_path, num_keywords, **kwargs)
+
+
+def statistical_settings(
+    method: str,
+    num_keywords: int,
+    lang: str = DEFAULT_LANG,
+    *,
+    max_words: int = DEFAULT_MAX_WORDS,
+    keybert_model: str = DEFAULT_KEYBERT_MODEL,
+    use_mmr: bool = not DEFAULT_NO_MMR,
+    diversity: float = DEFAULT_DIVERSITY,
+    per_page: bool = True,
+) -> dict:
+    """What shaped a statistical extraction, as the paradata record it: one builder for the command
+    line and the service (atrium-project#84), so a batch run and an ``/extract_keywords`` call record
+    the same settings under the same keys, in ``config`` and in ``parameters``."""
+    settings = {
+        "kind": "statistical",
+        "method": method,
+        "lang": lang,
+        "max_words": max_words,
+        "num_keywords": num_keywords,
+        "per_page": bool(per_page),
+    }
+    if method == "keybert":
+        settings.update(
+            {"keybert_model": keybert_model, "mmr": bool(use_mmr), "diversity": diversity}
+        )
+    return settings
+
+
+#: The message of a KER run over an input without lemmas, the same on both sides.
+KER_NEEDS_LEMMAS = (
+    "The legacy (KER) method counts lemmas, and the input has none: send nlp-enrich's CoNLL-U or "
+    "TEITOK file, a record with `lines[].lemma` and `lines[].upos`, or use another method."
+)
 
 
 def extract_from_texts(
@@ -657,9 +711,27 @@ def extract_from_texts(
 # ═══════════════════════════════════════════════════════════════════════════════
 
 
-def _process_document_task(task: tuple) -> Tuple[List[Tuple[str, Keywords]], dict]:
-    """One task in a worker process: its documents' keywords, and the limit counts
-    (``_extract_keybert``) the parent records in the paradata (atrium-project#53)."""
+def _read_input(path: str) -> "kw_inputs.Document":
+    """One input as a document. One without text raises ``kw_inputs.NoText`` (a ``ValueError``): the
+    document fails with the message the service's 422 gives, instead of an empty row
+    (atrium-project#84, D13)."""
+    return kw_inputs.read_document(path)
+
+
+def _write_rows(out_csv: Path, header: List[str], rows: list) -> None:
+    try:
+        with open(out_csv, "w", encoding="utf-8", newline="") as fh:
+            writer = csv.writer(fh)
+            writer.writerow(header)
+            writer.writerows(rows)
+    except Exception as exc:
+        print(f"[Warning] Could not write {out_csv}: {exc}", file=sys.stderr)
+
+
+def _process_document_task(task: tuple) -> Tuple[List[dict], dict, List[Tuple[str, str]]]:
+    """One task in a worker process: its documents' keywords (and their pages' with a per-page
+    directory), the limit counts (``extract_from_texts``) the parent records in the paradata
+    (atrium-project#53), and the inputs that could not be read, with the reason."""
     (
         file_paths,
         method,
@@ -670,43 +742,111 @@ def _process_document_task(task: tuple) -> Tuple[List[Tuple[str, Keywords]], dic
         keybert_model,
         use_mmr,
         diversity,
+        per_page_dir,
     ) = task
 
-    is_batch = isinstance(file_paths, list)
-    paths = file_paths if is_batch else [file_paths]
+    paths = file_paths if isinstance(file_paths, list) else [file_paths]
+    docs: List[Tuple[str, kw_inputs.Document]] = []
+    failed: List[Tuple[str, str]] = []
+    for path in paths:
+        try:
+            doc = _read_input(path)
+        except ValueError as exc:
+            failed.append((path, str(exc)))
+            continue
+        if method == "legacy" and not doc.lemmas:
+            # KER over an input without lemmas fails that document, as the service refuses the call
+            # (422): an empty keywords block would read as "no keywords" (atrium-project#84, D13).
+            failed.append((path, KER_NEEDS_LEMMAS))
+            continue
+        docs.append((path, doc))
+
+    # One batch over every text: each document's, then its pages' (keybert embeds them together).
+    texts: List[str] = []
+    lemmas: List[List[str]] = []
+    spans: List[Tuple[int, int]] = []
+    for _path, doc in docs:
+        start = len(texts)
+        texts.append(doc.text)
+        lemmas.append(doc.lemmas)
+        if per_page_dir:
+            texts.extend(page["text"] for page in doc.pages)
+            lemmas.extend(page["lemmas"] for page in doc.pages)
+        spans.append((start, len(texts)))
 
     limit_counts: dict = {}
-    results = extract_keywords(
-        file_paths,
-        method=method,
-        num_keywords=num_keywords,
-        lang=lang,
-        max_words=max_words,
-        keybert_model=keybert_model,
-        use_mmr=use_mmr,
-        diversity=diversity,
-        limit_counts=limit_counts,
+    results = (
+        extract_from_texts(
+            texts,
+            method,
+            num_keywords,
+            lemmas=lemmas if method == "legacy" else None,
+            lang=lang,
+            max_words=max_words,
+            keybert_model=keybert_model,
+            use_mmr=use_mmr,
+            diversity=diversity,
+            limit_counts=limit_counts,
+        )
+        if texts
+        else []
     )
 
-    keywords_list = results if is_batch else [results]
     output = []
-
-    for file_path, keywords in zip(paths, keywords_list, strict=True):
-        # doc_id = Path(file_path).stem
-        doc_id = doc_id_from_path(file_path)
+    for (path, doc), (start, end) in zip(docs, spans, strict=True):
+        keywords = results[start]
+        pages = [
+            (page["page"], found)
+            for page, found in zip(doc.pages, results[start + 1 : end], strict=False)
+        ]
         if keywords and indiv_out_dir:
-            out_csv = Path(indiv_out_dir) / f"{doc_id}_keywords.csv"
-            try:
-                with open(out_csv, "w", encoding="utf-8", newline="") as fh:
-                    writer = csv.writer(fh)
-                    writer.writerow(["keyword", "score"])
-                    writer.writerows(keywords)
-            except Exception as exc:
-                print(f"[Warning] Could not write {out_csv}: {exc}", file=sys.stderr)
+            _write_rows(
+                Path(indiv_out_dir) / f"{doc.doc_id}_keywords.csv", ["keyword", "score"], keywords
+            )
+        if pages and per_page_dir:
+            _write_rows(
+                Path(per_page_dir) / f"{doc.doc_id}_keywords.csv",
+                ["page", "keyword", "score"],
+                [(page, phrase, score) for page, found in pages for phrase, score in found],
+            )
+        output.append(
+            {"path": str(path), "doc_id": doc.doc_id, "keywords": keywords, "pages": pages}
+        )
 
-        output.append((doc_id, keywords))
+    return output, limit_counts, failed
 
-    return output, limit_counts
+
+def write_keywords_record(
+    result: dict, method: str, out_dir: Path, baseline_dir: Optional[str], logger: ParadataLogger
+) -> Optional[Path]:
+    """The document's record with its ``keywords`` block, written into ``out_dir`` through the
+    service's writer (``llm_client_shared.write_document_record``). The baseline is the input
+    itself when it is a record, else ``<baseline_dir>/<doc_id>.document.json`` when there is one;
+    without one the record holds this tool's part only (rule 3)."""
+    import json
+
+    import llm_client_shared as llm
+    from atrium_document import FILE_SUFFIX
+
+    source = Path(result["path"])
+    if kw_inputs.input_kind(source.name) == "record":
+        stem = kw_inputs.record_stem(json.loads(source.read_text(encoding="utf-8-sig")))
+        baseline: Optional[Path] = source
+    else:
+        stem = result["doc_id"]
+        baseline = Path(baseline_dir) / f"{stem}{FILE_SUFFIX}" if baseline_dir else None
+    out_dir.mkdir(parents=True, exist_ok=True)
+    target = out_dir / f"{stem}{FILE_SUFFIX}"
+    if baseline is not None and baseline.is_file() and baseline.resolve() != target.resolve():
+        shutil.copyfile(baseline, target)
+    block = {
+        "document": kw_inputs.keyword_entries(method, result["keywords"]),
+        "pages": [
+            {"page": page, "keywords": kw_inputs.keyword_entries(method, found)}
+            for page, found in result["pages"]
+        ],
+    }
+    return llm.write_document_record(stem, None, out_dir, keywords=block, logger=logger)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -773,7 +913,7 @@ def _sort_csv_file(file_path: str) -> None:
 
 
 def _note_keybert_limits(logger: ParadataLogger, counts: dict) -> None:
-    """Record the KeyBERT limits that shaped the keywords (``limits_applied``, #53)."""
+    """Record the KeyBERT limits that shaped the keywords (paradata ``limits``, #53): both split."""
     if counts.get("split"):
         logger.note_limit(
             "keybert_chunk_words",
@@ -783,22 +923,23 @@ def _note_keybert_limits(logger: ParadataLogger, counts: dict) -> None:
             "document(s) longer than KEYBERT_CHUNK_WORDS were embedded in overlapping chunks "
             "and their keywords merged",
         )
-    if counts.get("trimmed"):
+    if counts.get("window_split"):
         window = counts.get("window")
         logger.note_limit(
             "keybert_max_seq_tokens",
             window,
-            "trimmed",
-            counts["trimmed"],
-            f"chunk(s) longer than the KeyBERT encoder's {window}-token window were embedded "
-            "from their start; lower KEYBERT_CHUNK_WORDS to embed them whole",
+            "split",
+            counts["window_split"],
+            f"chunk(s) longer than the KeyBERT encoder's {window}-token window were split again "
+            "until each piece fit, and their keywords merged",
         )
 
 
-def main(argv: Optional[List[str]] = None) -> None:
+def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
-            "Extract keywords from CoNLL-U files.\n"
+            "Extract keywords from CoNLL-U, TEITOK, ATRIUM records (*.document.json), line tables "
+            "(.csv) and plain text (.txt).\n"
             "Backends: 'yake', 'keybert' (supports CUDA batch chunking), 'legacy'.\n"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -807,6 +948,25 @@ def main(argv: Optional[List[str]] = None) -> None:
     parser.add_argument("-i", "--input_dir", default=DEFAULT_INPUT_DIR)
     parser.add_argument("-o", "--output_file", default=DEFAULT_OUTPUT_FILE)
     parser.add_argument("-d", "--per_doc_out_dir", default=DEFAULT_PER_DOC_OUT_DIR)
+    parser.add_argument(
+        "--per-page",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="also extract each page's keywords, for inputs with pages (records, TEITOK, line "
+        "tables, text with form feeds), as the service's per_page does; on by default, as there "
+        "(--no-per-page to skip)",
+    )
+    parser.add_argument("-p", "--per_page_out_dir", default=DEFAULT_PER_PAGE_OUT_DIR)
+    parser.add_argument(
+        "--document-json-dir",
+        default=None,
+        help="baselines (<doc_id>.document.json) for inputs that are not records themselves",
+    )
+    parser.add_argument(
+        "--document-json-out-dir",
+        default=None,
+        help="write each document's record with its keywords block here (atrium-project#73)",
+    )
     parser.add_argument(
         "--paradata-dir",
         default=None,
@@ -844,6 +1004,10 @@ def main(argv: Optional[List[str]] = None) -> None:
         )
     if isinstance(args.per_doc_out_dir, str):
         args.per_doc_out_dir = args.per_doc_out_dir.replace("{method}", suffix_l).replace(
+            "{METHOD}", suffix_u
+        )
+    if isinstance(args.per_page_out_dir, str):
+        args.per_page_out_dir = args.per_page_out_dir.replace("{method}", suffix_l).replace(
             "{METHOD}", suffix_u
         )
 
@@ -886,11 +1050,16 @@ def main(argv: Optional[List[str]] = None) -> None:
     with open(args.output_file, "w", encoding="utf-8", newline="") as fh:
         csv.writer(fh).writerow(header)
 
+    def _head(p: Path) -> bytes:
+        return p.read_bytes()[:4096] if p.suffix.lower() == ".xml" else b""
+
     all_files = sorted(
-        p
-        for p in input_path.iterdir()
-        if p.suffix.lower() == ".conllu" or p.name.lower().endswith(".teitok.xml")
+        p for p in input_path.iterdir() if p.is_file() and kw_inputs.input_kind(p.name, _head(p))
     )
+    per_page_dir = ""
+    if args.per_page:
+        Path(args.per_page_out_dir).mkdir(parents=True, exist_ok=True)
+        per_page_dir = str(args.per_page_out_dir)
     BATCH_SIZE = args.batch_size if args.method == "keybert" else 1
 
     tasks = []
@@ -911,41 +1080,42 @@ def main(argv: Optional[List[str]] = None) -> None:
                 args.keybert_model,
                 not args.no_mmr,
                 args.diversity,
+                per_page_dir,
             )
         )
 
+    # keyword-extract's own program id: these runs were logged as nlp-enrich's (atrium-project#72).
+    # Settings only (atrium-project#84 decision 1(c)): the documents read and the CSVs written are
+    # input and output entries by file name and SHA-512; the KeyBERT model is a Hugging Face id.
+    settings = statistical_settings(
+        args.method,
+        args.num_keywords,
+        args.lang,
+        max_words=args.max_words,
+        keybert_model=args.keybert_model,
+        use_mmr=not args.no_mmr,
+        diversity=args.diversity,
+        per_page=bool(per_page_dir),
+    )
     _logger = ParadataLogger(
-        program="nlp-enrich",
+        program="keyword-extract",
         config={
             "script": "keywords",
-            "method": args.method,
-            "input_dir": str(args.input_dir),
-            "lang": args.lang,
-            "max_words": args.max_words,
-            "num_keywords": args.num_keywords,
-            "per_doc_out_dir": str(args.per_doc_out_dir),
-            "output_file": str(args.output_file),
-            **(
-                {
-                    "keybert_model": args.keybert_model,
-                    "mmr": not args.no_mmr,
-                    "diversity": args.diversity,
-                    "batch_size": args.batch_size,
-                }
-                if args.method == "keybert"
-                else {}
-            ),
+            **settings,
+            # How the batch is cut for the GPU: the command line's own, it changes no keyword.
+            **({"batch_size": args.batch_size} if args.method == "keybert" else {}),
         },
         paradata_dir=str(paradata_dir),
-        output_types=["csv_per_doc", "csv_summary_row"],
+        output_types=["csv_per_doc", "csv_summary_row", "csv_per_page", "document_json"],
+        # para_config.txt beside this file, as the service finds it: read from the working directory,
+        # a run started elsewhere recorded version "unknown" and UNKNOWN licences.
+        config_dir=str(Path(__file__).resolve().parent),
     )
 
-    _BACKEND_COMPONENTS = {
-        "legacy": ["ker"],
-        "yake": ["yake"],
-        "keybert": ["keybert", "sentence_transformers"],
-    }
-    for _comp in _BACKEND_COMPONENTS.get(args.method, []):
+    # What shaped the keywords, as the service records them (`parameters`, paradata 3.0).
+    for _key, _value in settings.items():
+        _logger.set_parameter(_key, _value)
+    for _comp in BACKEND_COMPONENTS.get(args.method, ()):
         _logger.log_component(_comp)
 
     print(
@@ -953,6 +1123,7 @@ def main(argv: Optional[List[str]] = None) -> None:
     )
 
     processed_count = 0
+    failures: List[str] = []
     limit_counts: dict = {}
     try:
         mp_context = multiprocessing.get_context("spawn")
@@ -963,16 +1134,58 @@ def main(argv: Optional[List[str]] = None) -> None:
             for future in as_completed(futures):
                 batch_paths = futures[future]
                 try:
-                    batch_results, counts = future.result()
-                    for name in ("split", "trimmed"):
+                    batch_results, counts, failed = future.result()
+                    for name in ("split", "window_split"):
                         limit_counts[name] = limit_counts.get(name, 0) + counts.get(name, 0)
                     if "window" in counts:
                         limit_counts["window"] = counts["window"]
-                    for doc_id, keywords in batch_results:
-                        _write_csv_row(args.output_file, doc_id, keywords, args.num_keywords)
-                        processed_count += 1
-                        _logger.log_success("csv_per_doc", count=1)
-                        _logger.log_success("csv_summary_row", count=1)
+                    for path, reason in failed:
+                        print(f"[Error] {path}: {reason}", file=sys.stderr)
+                        _logger.log_skip(str(path), reason)
+                        failures.append(str(path))
+                    for result in batch_results:
+                        # One document's outputs at a time: a record that fails costs that document
+                        # only, never the rest of its batch (atrium-project#72).
+                        try:
+                            _write_csv_row(
+                                args.output_file,
+                                result["doc_id"],
+                                result["keywords"],
+                                args.num_keywords,
+                            )
+                            processed_count += 1
+                            _logger.add_input_files(result["path"])
+                            _logger.add_output_files(
+                                *[
+                                    p
+                                    for p in (
+                                        Path(args.per_doc_out_dir)
+                                        / f"{result['doc_id']}_keywords.csv",
+                                        Path(per_page_dir) / f"{result['doc_id']}_keywords.csv"
+                                        if per_page_dir
+                                        else None,
+                                    )
+                                    if p is not None and p.is_file()
+                                ]
+                            )
+                            _logger.log_success("csv_per_doc", count=1)
+                            _logger.log_success("csv_summary_row", count=1)
+                            if result["pages"]:
+                                _logger.log_success("csv_per_page", count=1)
+                            if args.document_json_out_dir:
+                                written = write_keywords_record(
+                                    result,
+                                    args.method,
+                                    Path(args.document_json_out_dir),
+                                    args.document_json_dir,
+                                    _logger,
+                                )
+                                if written:
+                                    _logger.log_success("document_json", count=1)
+                        except Exception as exc:
+                            print(f"[Error] {result['path']}: {exc}", file=sys.stderr)
+                            _logger.log_skip(result["path"], str(exc))
+                            failures.append(str(result["path"]))
 
                     print(f"  Processed {processed_count}/{len(all_files)} …")
                 except Exception as exc:
@@ -980,9 +1193,13 @@ def main(argv: Optional[List[str]] = None) -> None:
                     if isinstance(batch_paths, list):
                         for p in batch_paths:
                             _logger.log_skip(str(p), str(exc))
+                            failures.append(str(p))
                     else:
                         _logger.log_skip(str(batch_paths), str(exc))
+                        failures.append(str(batch_paths))
     finally:
+        if Path(args.output_file).is_file():
+            _logger.add_output_files(args.output_file)
         _note_keybert_limits(_logger, limit_counts)
         _logger.finalize(input_total=len(all_files))
 
@@ -991,7 +1208,8 @@ def main(argv: Optional[List[str]] = None) -> None:
     print(
         f"--- Done. {processed_count}/{len(all_files)} documents processed. Output: {args.output_file} ---"
     )
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

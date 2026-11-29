@@ -46,8 +46,8 @@ the only thing the agent calls directly.
 | `yake`     | statistical, CPU only, no model (AGPL-3.0)                      | inverted YAKE score, 0 to 1                 |
 | `legacy`   | counts the lemmas of nouns, proper nouns and adjectives         | a count; needs nlp-enrich's `lines[].lemma` |
 
-Scores mean different things per method: compare them only within one method and one list. Lines marked `Trash`,
-`Garbage`, `Inverted` or `Empty` by ocr-postprocess or digital-convert are left out.
+Scores mean different things per method: compare them only within one method and one list. Lines whose `categ` is
+`Trash` or `Empty` (ocr-postprocess scores every line of the record) are left out.
 
 ## Workflows 🪄
 
@@ -64,7 +64,7 @@ Idempotent: exits at once if `GET /ready` already answers 200; otherwise waits f
 ### 2. Extract keywords
 
 ```bash
-# A record (after digital-convert, ocr-postprocess or nlp-enrich): per document and per page
+# A record (built by ocr-postprocess, after nlp-enrich for the lemmas): per document and per page
 python3 scripts/atrium_keywords.py small_data_samples/report.document.json
 
 # The same with YAKE, three per list, and the record with its keywords block written out

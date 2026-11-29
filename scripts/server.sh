@@ -22,7 +22,7 @@
 # Environment:
 #   ATRIUM_KW_PORT  - port to serve on (default: 8000)
 #   ATRIUM_KW_URL   - health-check target (default: http://localhost:$ATRIUM_KW_PORT)
-#   ATRIUM_VERSION  - image tag to run (default: this branch's release, e.g. 1.4.0-beta)
+#   ATRIUM_VERSION  - image tag to run (default: this branch's release, e.g. 2.0.0-beta)
 #   LLM_BACKEND, OPENROUTER_API_KEY, OPENROUTER_MODEL, OLLAMA_HOST, OLLAMA_MODEL
 #                   - the controlled kind's backend (in .env for Docker); without one, the
 #                     statistical kind still works
