@@ -1,0 +1,547 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ufal/atrium-keyword-extract/decisions/question_set.schema.json",
+  "title": "keyword-extract: the vocabulary descent as a decision-model question set",
+  "description": "Parked during the AMČR pilot: not part of the pipeline or the service. The descent tree `dm_run.py --dump-tree` writes, as a question set for the decision model of its line mode (POST /v1/systemone, through decision_client.py, vendored from atrium-page-classification). It is generated from the vocabulary build, never written by hand, and not committed: its sources name the build's files by SHA-512, and a run's paradata name the set's file by SHA-512. The view is one request shape: the fixed part of the state and the two gates as sent; the levels below them (facet, group, the terms' own tree) are generated from the nodes with the wording of `templates`. This repository reads text only, so it decides content, never form: 22 nodes that name a kind of record are withheld (ufal/atrium-project#83). atrium-page-classification, atrium-digital-convert and atrium-ocr-postprocess keep the same layout in their own decisions/ folder.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "name",
+    "version",
+    "status",
+    "generated_by",
+    "aspect",
+    "sources",
+    "views",
+    "templates",
+    "tree"
+  ],
+  "properties": {
+    "format": {
+      "const": "atrium-decision-set/1"
+    },
+    "name": {
+      "const": "vocabulary_descent"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "status": {
+      "enum": [
+        "draft",
+        "frozen"
+      ],
+      "description": "draft while the wording is tuned on development pages; frozen before the test pages are scored."
+    },
+    "generated_by": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The command that writes the file."
+    },
+    "aspect": {
+      "const": "content",
+      "description": "What a line is about: a term of the content vocabulary, or meta-text."
+    },
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/source"
+      }
+    },
+    "views": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/view"
+      }
+    },
+    "templates": {
+      "type": "object",
+      "description": "The wording of the generated choices, by level.",
+      "additionalProperties": false,
+      "required": [
+        "L1_facet",
+        "L2_group",
+        "L3_term",
+        "chunk_final"
+      ],
+      "properties": {
+        "L1_facet": {
+          "type": "string",
+          "minLength": 1
+        },
+        "L2_group": {
+          "type": "string",
+          "minLength": 1
+        },
+        "L3_term": {
+          "type": "string",
+          "minLength": 1
+        },
+        "chunk_final": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "tree": {
+      "$ref": "#/$defs/tree"
+    }
+  },
+  "$defs": {
+    "sha512": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{128}$"
+    },
+    "source": {
+      "type": "object",
+      "description": "Where the options or their descriptions come from: a vocabulary by URI, a file of this or another repository by path (and commit and SHA-512 when it is pinned), or both.",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "uri": {
+          "type": "string",
+          "minLength": 1
+        },
+        "repository": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^/]"
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{7,40}$"
+        },
+        "sha512": {
+          "$ref": "#/$defs/sha512"
+        },
+        "license": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "path",
+            "sha512"
+          ]
+        },
+        {
+          "required": [
+            "uri"
+          ]
+        }
+      ]
+    },
+    "options": {
+      "type": "object",
+      "description": "Per question, per option: its identifier and labels. Never sent.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "uri": {
+              "type": "string",
+              "minLength": 1
+            },
+            "cs": {
+              "type": "string",
+              "minLength": 1
+            },
+            "en": {
+              "type": "string",
+              "minLength": 1
+            },
+            "group": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "view": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "level",
+        "modality",
+        "inputs",
+        "state",
+        "questions",
+        "digest"
+      ],
+      "properties": {
+        "level": {
+          "const": "line",
+          "description": "What one answer is about: one line of the record."
+        },
+        "modality": {
+          "const": "text"
+        },
+        "inputs": {
+          "type": "array",
+          "description": "What each request adds to the state: the line and its neighbours on the page. Never an image.",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "line_text",
+              "context_lines"
+            ]
+          }
+        },
+        "state": {
+          "type": "object",
+          "minProperties": 1,
+          "description": "The fixed part of the state as sent."
+        },
+        "questions": {
+          "type": "object",
+          "description": "The two gates as sent: L0_content (is the line content at all?) and L1g_geographic (is it genuinely about a place, a people or a dynasty?).",
+          "minProperties": 1,
+          "maxProperties": 64,
+          "propertyNames": {
+            "enum": [
+              "L0_content",
+              "L1g_geographic"
+            ]
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/question"
+          }
+        },
+        "digest": {
+          "$ref": "#/$defs/sha512",
+          "description": "SHA-512 of the canonical JSON of {\"state\", \"questions\", \"templates\", \"tree\"} (sorted keys, no spaces, UTF-8): every request the descent can send."
+        }
+      }
+    },
+    "question": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/choice"
+        },
+        {
+          "$ref": "#/$defs/score"
+        },
+        {
+          "$ref": "#/$defs/noul"
+        }
+      ]
+    },
+    "choice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "criteria"
+      ],
+      "properties": {
+        "type": {
+          "const": "choice"
+        },
+        "instructions": {
+          "type": "string",
+          "minLength": 1
+        },
+        "criteria": {
+          "type": "object",
+          "description": "Option id → its one-line description.",
+          "minProperties": 2,
+          "maxProperties": 255,
+          "propertyNames": {
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "score": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "criteria"
+      ],
+      "properties": {
+        "type": {
+          "const": "score"
+        },
+        "instructions": {
+          "type": "string",
+          "minLength": 1
+        },
+        "criteria": {
+          "type": "array",
+          "description": "The levels from 0 up, each with its description.",
+          "minItems": 2,
+          "maxItems": 255,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "noul": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "const": "noul",
+          "description": "A yes/no question."
+        },
+        "instructions": {
+          "type": "string",
+          "minLength": 1
+        },
+        "criteria": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "true": {
+              "type": "string",
+              "minLength": 1
+            },
+            "false": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "tree": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "meta_text_answer",
+        "sentinel",
+        "reserved_options",
+        "vocabulary_meta",
+        "excluded_themes",
+        "geo_guardrail",
+        "withheld_form",
+        "nodes",
+        "stats"
+      ],
+      "properties": {
+        "meta_text_answer": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What a 'no' at L0 gives: the sentinel's Czech label."
+        },
+        "sentinel": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "cs",
+            "en"
+          ],
+          "properties": {
+            "cs": {
+              "type": "string"
+            },
+            "en": {
+              "type": "string"
+            }
+          }
+        },
+        "reserved_options": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "<this term>",
+              "none_of_these"
+            ]
+          },
+          "minItems": 2,
+          "uniqueItems": true
+        },
+        "vocabulary_meta": {
+          "type": "object"
+        },
+        "excluded_themes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "geo_guardrail": {
+          "type": "object"
+        },
+        "withheld_form": {
+          "type": "object",
+          "required": [
+            "teater_ids",
+            "terms"
+          ],
+          "properties": {
+            "teater_ids": {
+              "type": "object"
+            },
+            "terms": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "nodes": {
+          "type": "object",
+          "minProperties": 2,
+          "required": [
+            "root"
+          ],
+          "additionalProperties": {
+            "$ref": "#/$defs/node"
+          }
+        },
+        "stats": {
+          "type": "object"
+        }
+      }
+    },
+    "node": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "children"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "root",
+            "facet",
+            "group",
+            "term"
+          ]
+        },
+        "children": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^(f|g|t):"
+          }
+        },
+        "label": {
+          "type": "string"
+        },
+        "cs": {
+          "type": "string"
+        },
+        "en": {
+          "type": "string"
+        },
+        "bare_cs": {
+          "type": "string"
+        },
+        "facet": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        },
+        "geo_gated": {
+          "type": "boolean"
+        },
+        "ids": {
+          "$ref": "#/$defs/term_ids"
+        },
+        "chunks": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 254,
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "term"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "cs",
+              "en",
+              "facet",
+              "group",
+              "ids"
+            ]
+          }
+        }
+      ]
+    },
+    "term_ids": {
+      "type": "array",
+      "minItems": 1,
+      "description": "The term's identifiers in its sources, as enrichment.items[].teater_category_ids carries them.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "source",
+          "id"
+        ],
+        "properties": {
+          "source": {
+            "enum": [
+              "amcr",
+              "teater"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  }
+}

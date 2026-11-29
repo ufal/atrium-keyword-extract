@@ -1,5 +1,5 @@
 # 📓 atrium-keyword-extract — agent_dev_logs/DEVLOG.md (timeline index)
-> _Keyword extraction: statistical keywords (KeyBERT/YAKE) and controlled keywords from the AMČR/TEATER vocabulary through an LLM, with the CC0 vocabulary as a release asset. Split from atrium-nlp-enrich and atrium-llm-enrich on 2026-10-01. 2 open issues: #2 (research, deferred past the pilot, atrium-project#67) and #3 (decision models over the vocabulary, #2's Option 4, opened 2026-11-06; a sub-issue of atrium-project#83); #1 closed 2026-10-12 (its pair removed 2026-11-19). **Starting set of the pilot phase: v1.6.4-beta** (`0d5a2f3`, 2026-11-04; immutable, with `images.json`; atrium-project#77); v1.6.3-beta and the mistyped `v1.6.3.-beta` were tagged, not released; **v1.6.5-beta** (11-06, the Galaxy entry point) · **v2.0.0-beta** (2026-11-28, `e93cc67`: record 2.0, atrium-project#84's decisions 1 and 2; immutable, with `images.json` and the vocabulary bundle). `test` = `master` = the tag. Hub workflows pinned to `ff0a8ea` (`v1`). Latest entry: 2026-11-28 (v2.0.0-beta released)._
+> _Keyword extraction: statistical keywords (KeyBERT/YAKE) and controlled keywords from the AMČR/TEATER vocabulary through an LLM, with the CC0 vocabulary as a release asset. Split from atrium-nlp-enrich and atrium-llm-enrich on 2026-10-01. 2 open issues: #2 (research, deferred past the pilot, atrium-project#67) and #3 (decision models over the vocabulary, #2's Option 4, opened 2026-11-06; a sub-issue of atrium-project#83); #1 closed 2026-10-12 (its pair removed 2026-11-19). **Starting set of the pilot phase: v1.6.4-beta** (`0d5a2f3`, 2026-11-04; immutable, with `images.json`; atrium-project#77); v1.6.3-beta and the mistyped `v1.6.3.-beta` were tagged, not released; **v1.6.5-beta** (11-06, the Galaxy entry point) · **v2.0.0-beta** (2026-11-28, `e93cc67`: record 2.0, atrium-project#84's decisions 1 and 2; immutable, with `images.json` and the vocabulary bundle). `test` = `master` = the tag. Hub workflows pinned to `ff0a8ea` (`v1`). Latest entry: 2026-11-29 (#3: the descent tree as a question set, not pushed)._
 > _Per-issue detail: `digests/{id}.digest.md` · `plans/{id}.plan.md` · `issues/` exports (source of truth). Entries before 2026-10-01 are atrium-nlp-enrich's, where #2 was #6. Cross-repo history lives in `ufal/atrium-project/agent_dev_logs/DEVLOG.md`._
 
 ## 2026-04-17
@@ -1515,3 +1515,20 @@ Documentation only; no code, test or configuration change.
   atrium-project#96 (atrium-project#84); #12 got a follow-up commit for the deletions the first one missed. The
   `gh-pages` card is deployed. CI: checks green on the first commits.
 
+## 2026-11-29 — #3: the descent tree as a question set (atrium-project#83, parked)
+
+* **Asked (K4TEL):** adapt the DM issue and its tool to record 2.0 and paradata 3.0, with better JSON schemas for the
+  answers; then align them with atrium-project#84's decisions (motyc, comment 7). Parked: nothing asked of ARÚP or
+  ARÚB, nothing run.
+* **Changed:**
+  * `dm_run.py --dump-tree` writes `vocabulary_descent.v1` in the layout of `decisions/question_set.schema.json`:
+    inputs by repository path and SHA-512, the L0 and L1g gates as sent, the levels' wording, the tree, one SHA-512
+    digest; no `generated_utc`. Not committed.
+  * `decisions/question_set.schema.json`, `decisions/answers.schema.json` and an example of the line mode's answers
+    (per record line, the descent's outcome and path; no run data), built from the real tree.
+  * `tests/test_dm_tree.py` follows; `tests/test_decision_schemas.py` new. `docs/reference/parked.md` (the 14
+    TEATER ids withhold 22 nodes), `docs/development.md` and CONTRIBUTING's Unreleased row.
+* **Tests:** 27 DM tests; the suite (`-m "not slow" --cov`, here without torch) 997 passed, 10 skipped, coverage
+  67.2 % (floor 50); ruff 0.15.18 check and format clean.
+* **Left as is:** the line mode (`--lines` exits 2); `decision_client.py` (byte-identical).
+* **Not pushed;** no release. The files and the rewritten issue body delivered for review.

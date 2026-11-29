@@ -7,9 +7,13 @@ gate where the guardrail covers the branch (L1g), which group (L2), then down th
 (L3…), with ``<this term>`` where a node is itself a term and ``none_of_these`` at every step. An
 answer is therefore always a vocabulary term or "unresolved" (#2's ruling D2).
 
-This file builds that tree. ``--dump-tree OUT`` writes it as JSON with its digest. The digest goes
-into every run's paradata, so a vocabulary change shows in the runs. Line mode (the descent's
-requests) is not written yet.
+Parked during the AMČR pilot: not part of the pipeline or the service. This file builds that tree.
+``--dump-tree OUT`` writes it as a question set, in the layout of ``decisions/question_set.schema.json``:
+its sources (the vocabulary build's files, by SHA-512), one view (``line``: the fixed state and the two
+gates, L0 and L1g, as sent), the wording of the generated levels (``templates``) and the tree, with the
+view's SHA-512 digest over all of them. The set's file goes into every run's paradata by SHA-512, so a
+vocabulary change shows in the runs. Line mode (the descent's requests) is not written yet; its answers
+are to follow ``decisions/answers.schema.json`` (``decisions/examples/``).
 
 **Content only.** This repository reads text and never an image, so its decision models decide what
 a document is *about*: a term of the content vocabulary, or meta-text. What a document *is* (its
@@ -56,7 +60,6 @@ import json
 import sys
 import unicodedata
 from collections import Counter, defaultdict
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -72,7 +75,16 @@ DEFAULT_INPUTS = {
     "prompt_blocks": REPO_ROOT / "prompts" / "system_prompt.txt",
 }
 
-TREE_FORMAT = "atrium-dm-tree/1"
+SET_FORMAT = "atrium-decision-set/1"
+SET_NAME = "vocabulary_descent"
+SET_VERSION = 1
+GENERATED_BY = "dm_run.py --dump-tree"
+#: The fixed part of a line request's state; the line, marked within its neighbours, is added per request.
+LINE_TASK = (
+    "Decide what the marked line of an archaeological report or related material from a Czech archive is "
+    "about, by the terms of the archaeological vocabulary. `line` is one line of its text, `before` and "
+    "`after` its neighbours on the page."
+)
 MAX_OPTIONS = 255  # a Jev/SystemOne choice
 THIS_TERM = "<this term>"
 NONE_OF_THESE = "none_of_these"
@@ -146,16 +158,30 @@ def czech_key(text: str) -> Tuple:
     return (primary, secondary, text)
 
 
-def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+def _sha512(path: Path) -> str:
+    return hashlib.sha512(path.read_bytes()).hexdigest()
+
+
+def canonical_sha512(value: Any) -> str:
+    """SHA-512 of the canonical JSON of *value*: sorted keys, no spaces, UTF-8."""
+    return hashlib.sha512(
+        json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    ).hexdigest()
 
 
 def tree_digest(tree: Mapping[str, Any]) -> str:
-    """SHA-256 of the canonical JSON of the tree, without its digest and timestamp."""
-    body = {k: v for k, v in tree.items() if k not in ("digest", "generated_utc")}
-    return hashlib.sha256(
-        json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
-    ).hexdigest()
+    """SHA-512 of the canonical JSON of the tree, without its digest."""
+    return canonical_sha512({k: v for k, v in tree.items() if k != "digest"})
+
+
+def _repo_path(path: Path) -> str:
+    """A source's path inside this repository; a file outside it is named by its file name only."""
+    path = Path(path)
+    return (
+        str(path.resolve().relative_to(REPO_ROOT))
+        if path.resolve().is_relative_to(REPO_ROOT)
+        else path.name
+    )
 
 
 # ── building ──────────────────────────────────────────────────────────────────────────────────
@@ -377,22 +403,12 @@ def build_tree(paths: Optional[Mapping[str, Path]] = None) -> Dict[str, Any]:
             node["chunks"] = _chunks(node["children"], MAX_OPTIONS - 1)
 
     tree = {
-        "format": TREE_FORMAT,
-        "generated_by": "dm_run.py --dump-tree",
-        "generated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "inputs": {
-            name: {
-                "path": str(path.relative_to(REPO_ROOT))
-                if path.is_relative_to(REPO_ROOT)
-                else str(path),
-                "sha256": _sha256(path),
-            }
+            name: {"path": _repo_path(path), "sha512": _sha512(path)}
             for name, path in paths.items()
             if path.is_file()
         },
-        "vocabulary_meta": {
-            k: data["meta"].get(k) for k in ("generated_utc", "generator", "schema_version")
-        }
+        "vocabulary_meta": {k: data["meta"].get(k) for k in ("generator", "schema_version")}
         | {"total": (data["meta"].get("counts") or {}).get("total")},
         "excluded_themes": data["excluded"],
         "geo_guardrail": {"mode": data["geo_mode"], "covers": data["geo_covers"]},
@@ -603,6 +619,76 @@ def tree_stats(
     }
 
 
+# ── the question set ──────────────────────────────────────────────────────────────────────────
+
+
+def decision_set(tree: Mapping[str, Any]) -> Dict[str, Any]:
+    """The tree as ``decisions/question_set.schema.json`` keeps a question set: its sources by
+    SHA-512, the line view (the fixed state and the two gates as sent), the wording of the levels a
+    descent generates from the nodes (``templates``), the tree, and the view's digest over all four."""
+    wording = tree["questions"]
+    questions = {
+        "L0_content": {
+            "type": "noul",
+            "instructions": wording["L0_content"]["instructions"],
+            "criteria": dict(wording["L0_content"]["criteria"]),
+        },
+        "L1g_geographic": {
+            "type": "noul",
+            "instructions": wording["L1g_geographic"]["instructions"],
+            "criteria": dict(wording["L1g_geographic"]["criteria"]),
+        },
+    }
+    state = {"task": LINE_TASK}
+    templates = {key: wording[key] for key in ("L1_facet", "L2_group", "L3_term", "chunk_final")}
+    body = {
+        "meta_text_answer": wording["L0_content"]["no_gives"],
+        **{
+            key: tree[key]
+            for key in (
+                "sentinel",
+                "reserved_options",
+                "vocabulary_meta",
+                "excluded_themes",
+                "geo_guardrail",
+                "withheld_form",
+                "nodes",
+                "stats",
+            )
+        },
+    }
+    view = {
+        "level": "line",
+        "modality": "text",
+        "inputs": ["line_text", "context_lines"],
+        "state": state,
+        "questions": questions,
+        "digest": canonical_sha512(
+            {"state": state, "questions": questions, "templates": templates, "tree": body}
+        ),
+    }
+    return {
+        "format": SET_FORMAT,
+        "name": SET_NAME,
+        "version": SET_VERSION,
+        "status": "draft",
+        "generated_by": GENERATED_BY,
+        "aspect": "content",
+        "sources": [
+            {
+                "name": name,
+                "repository": "ufal/atrium-keyword-extract",
+                "path": entry["path"],
+                "sha512": entry["sha512"],
+            }
+            for name, entry in tree["inputs"].items()
+        ],
+        "views": {"line": view},
+        "templates": templates,
+        "tree": body,
+    }
+
+
 # ── CLI ───────────────────────────────────────────────────────────────────────────────────────
 
 
@@ -611,7 +697,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         description="Decision models over the controlled vocabulary (#3): the descent tree."
     )
     parser.add_argument(
-        "--dump-tree", type=Path, metavar="OUT", help="write the descent tree (JSON) and exit"
+        "--dump-tree",
+        type=Path,
+        metavar="OUT",
+        help="write the descent tree as a question set (JSON) and exit",
     )
     parser.add_argument(
         "--lines", action="store_true", help="line mode, the vocabulary descent (not yet)"
@@ -625,15 +714,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 2
     if not args.dump_tree:
         parser.error("nothing to do: pass --dump-tree OUT")
-    tree = build_tree()
+    content = decision_set(build_tree())
     args.dump_tree.parent.mkdir(parents=True, exist_ok=True)
     args.dump_tree.write_text(
-        json.dumps(tree, indent=1, ensure_ascii=False) + "\n", encoding="utf-8"
+        json.dumps(content, indent=1, ensure_ascii=False) + "\n", encoding="utf-8"
     )
     stats = {
-        k: v for k, v in tree["stats"].items() if k not in ("geo_gated", "nodes_over_64_children")
+        k: v
+        for k, v in content["tree"]["stats"].items()
+        if k not in ("geo_gated", "nodes_over_64_children")
     }
-    print(json.dumps({"digest": tree["digest"], **stats}, indent=2, ensure_ascii=False))
+    digest = content["views"]["line"]["digest"]
+    print(json.dumps({"digest": digest, **stats}, indent=2, ensure_ascii=False))
     return 0
 
 
