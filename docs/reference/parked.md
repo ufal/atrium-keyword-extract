@@ -27,26 +27,40 @@ asked from text until 2026-11-09 (`--doc-type`) is therefore gone.
 A decision model cannot take the whole vocabulary at once (4,689 terms in the tree; a choice takes at most 255
 options), so the planned line mode walks down it, one choice a step: is the line content at all, which facet, the
 geographic gate, which group, then down the terms' own tree. Every step also offers `none_of_these`, so an answer is
-always a vocabulary term or unresolved. `--dump-tree OUT` builds that tree and writes it as JSON; the line mode
-itself (`--lines`) is not written yet and exits 2.
+always a vocabulary term or unresolved. `--dump-tree OUT` builds that tree and writes it as a question set; the
+line mode itself (`--lines`) is not written yet and exits 2.
 
 ```bash
-python3 dm_run.py --dump-tree /tmp/dm_tree.json
+python3 dm_run.py --dump-tree /tmp/vocabulary_descent.v1.json
 ```
 
 The tree is built from files the vocabulary build already writes (`data_samples/vocab/union_nested.json`,
 `specificity_pairs.csv`, `amcr_flat.json`, `data_samples/taxonomy_config.json`) and from the prompt's blocks and
-settings (`prompts/system_prompt.txt`, `llm_config.txt`). The file records each input's SHA-256, the questions'
-wording, every node and the tree's statistics, and a digest of all of it but the time it was made. The command
-prints the digest and the statistics. How a term's parent is chosen, and how a node with too many options is
-split, is in the module's docstring.
+settings (`prompts/system_prompt.txt`, `llm_config.txt`). The file follows
+[decisions/question_set.schema.json](../../decisions/question_set.schema.json): its sources, each input by its
+repository path and SHA-512; one view, `line`, with the fixed state and the two gates (L0, whether the line is
+content; L1g, the geographic gate) as sent; the wording of the levels a descent generates from the nodes
+(`templates`); and the tree: every node with its AMČR and TEATER ids, the form terms withheld and the statistics.
+The view's digest is the SHA-512 of all of it. Nothing in the file says when it was made, so the same inputs give
+the same file. The command prints the digest and the statistics. The file is not committed (about 1.7 MB); a run is
+to name it in its paradata by file name and SHA-512. How a term's parent is chosen, and how a node with too many
+options is split, is in the module's docstring.
+
+**The answers.** [decisions/answers.schema.json](../../decisions/answers.schema.json) fixes what the line mode is to
+write, one JSON Lines document per record
+([an example](../../decisions/examples/vocabulary_descent.v1.line.answers.json)): the document by its `doc_id`, with
+its original's file name and SHA-512 when the record has them; each line by the record's key, `page` and `line`;
+and its descent: the outcome (`term`, `meta_text` or `unresolved`), for a term its node and its ids as
+`enrichment.items[].teater_category_ids` carries them, the path's probability, and every step with the model's
+probabilities. Nothing about the run: the model, where it ran, the beam and the files read belong to the run's
+paradata.
 
 **Form terms are withheld.** A few TEATER terms inside content facets name a kind of record rather than what a
 document is about: the documentation (`dokumentace` and its kinds: fotografická and kresebná dokumentace,
 archeologická mapa, videozáznam …), the site report (`nálezová správa`), `fotografie`, `kresba`, the kinds of map
 (`stará`, `katastrální`, `geologická` … `mapa`) and the remote-sensing products (`ortofotomapa`, `satelitní snímek`,
 `digitální model terénu`). A line naming one is mostly a caption or a reference to the archive's own documentation,
-so these 22 terms, listed by TEATER id in `dm_run.FORM_TERMS`, are left out of the tree with everything below them;
-the tree lists them under `withheld_form`. They stay in the vocabulary and in the generative prompt. Scripts
+so these terms, 14 TEATER ids in `dm_run.FORM_TERMS`, are left out of the tree with everything below them, 22 nodes
+in all; the tree lists them under `withheld_form`. They stay in the vocabulary and in the generative prompt. Scripts
 (`písmo`), written artefacts (`písemnost`) and the aerial methods (`letecké snímkování`) stay: a line names them
 as content.

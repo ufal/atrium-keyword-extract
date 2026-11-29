@@ -125,6 +125,7 @@ One action per call in `paradata/atrium/document-json`, as the meeting digest gi
 - **components:** the model in use and the vocabularies (AMČR thesaurus, TEATER) with their terms, and the
   statistical method's software and model; facts only, never merged.
 - **Internal hashes stay SHA-256** (`vocab_build.py:65`, `llm_run.py:511`, `dm_run.py:150`): not AMČR file identities.
+  `dm_run.py` moved to SHA-512 on 2026-11-29 (#3: the tree's inputs and digest, atrium-project#84 decision 2).
 
 ## Status — round 2 (11-13)
 

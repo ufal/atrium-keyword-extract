@@ -150,6 +150,11 @@ def test_the_digest_is_stable_and_covers_the_tree(tree):
         "amcr_flat",
         "taxonomy_config",
     }
+    for entry in tree[
+        "inputs"
+    ].values():  # by repository path and SHA-512; no time, no absolute path
+        assert len(entry["sha512"]) == 128 and not Path(entry["path"]).is_absolute()
+    assert "generated_utc" not in json.dumps(tree)
 
 
 def test_the_stats_describe_the_tree(tree):
@@ -180,5 +185,27 @@ def test_cli(tmp_path, capsys):
     out = tmp_path / "tree.json"
     assert dm_run.main(["--dump-tree", str(out)]) == 0
     dumped = json.loads(out.read_text(encoding="utf-8"))
-    assert dumped["format"] == dm_run.TREE_FORMAT and dumped["digest"] == dm_run.tree_digest(dumped)
+    assert dumped["format"] == dm_run.SET_FORMAT and dumped["name"] == dm_run.SET_NAME
+    view = dumped["views"]["line"]
+    assert view["digest"] == dm_run.canonical_sha512(
+        {
+            "state": view["state"],
+            "questions": view["questions"],
+            "templates": dumped["templates"],
+            "tree": dumped["tree"],
+        }
+    )
+    assert json.loads(capsys.readouterr().out)["digest"] == view["digest"]
     assert dm_run.main(["--lines"]) == 2
+
+
+def test_the_set_is_stable_and_follows_a_change_of_the_tree(tree):
+    content = dm_run.decision_set(tree)
+    assert content == dm_run.decision_set(dm_run.build_tree())
+    assert {s["name"] for s in content["sources"]} == set(tree["inputs"])
+    changed = json.loads(json.dumps(tree))
+    changed["nodes"]["root"]["children"] = changed["nodes"]["root"]["children"][::-1]
+    assert (
+        dm_run.decision_set(changed)["views"]["line"]["digest"]
+        != content["views"]["line"]["digest"]
+    )

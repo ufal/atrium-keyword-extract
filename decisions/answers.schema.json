@@ -1,0 +1,300 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ufal/atrium-keyword-extract/decisions/answers.schema.json",
+  "title": "keyword-extract: a decision model's descent for one document's lines",
+  "description": "Parked during the AMČR pilot: not part of the pipeline or the service. One document's answers to the vocabulary descent, as the line mode of dm_run.py is to write them (not written yet): one document per line of vocabulary_descent.v<N>.line.answers.jsonl. The document is named as its record names it; its lines by the record's line key, page and line. A line's answer is the outcome of its descent: a term, given by its tree node and its identifiers as enrichment.items[].teater_category_ids carries them, meta-text, or unresolved; with the path of choices that led there and their probabilities. The file holds answers only: the model, where it ran, the beam and every file read or written are in the run's paradata. A line without a row was not selected; a document whose requests did not all succeed gets no document. Nothing here changes a record or the vocabulary.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "subject",
+    "set",
+    "lines"
+  ],
+  "properties": {
+    "format": {
+      "const": "atrium-decisions/1"
+    },
+    "subject": {
+      "$ref": "#/$defs/document_subject"
+    },
+    "set": {
+      "$ref": "#/$defs/set_ref"
+    },
+    "lines": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/line_row"
+      }
+    }
+  },
+  "$defs": {
+    "sha512": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{128}$"
+    },
+    "document_subject": {
+      "type": "object",
+      "description": "An AMČR document, named as its record names it: its doc_id and, when the record has them, its original's file name and SHA-512 (source.filename, source.sha512), always together (atrium-project#84 decision 2: the file's name next to its hash).",
+      "additionalProperties": false,
+      "required": [
+        "doc_id"
+      ],
+      "properties": {
+        "doc_id": {
+          "$ref": "https://github.com/ufal/atrium-project/docs/templates/shared/atrium_document.schema.json#/properties/doc_id"
+        },
+        "source_filename": {
+          "$ref": "https://github.com/ufal/atrium-project/docs/templates/shared/atrium_document.schema.json#/properties/source/properties/filename",
+          "minLength": 1,
+          "pattern": "^[^/\\\\]+$",
+          "description": "A file name, never a path."
+        },
+        "source_sha512": {
+          "$ref": "https://github.com/ufal/atrium-project/docs/templates/shared/atrium_document.schema.json#/properties/source/properties/sha512"
+        }
+      },
+      "dependentRequired": {
+        "source_filename": [
+          "source_sha512"
+        ],
+        "source_sha512": [
+          "source_filename"
+        ]
+      }
+    },
+    "set_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version",
+        "view"
+      ],
+      "properties": {
+        "name": {
+          "const": "vocabulary_descent"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "view": {
+          "const": "line"
+        }
+      }
+    },
+    "line_row": {
+      "type": "object",
+      "description": "One line, keyed as the record keys it: its page label and its line number on the page (record schema 2.0, $defs/line_key).",
+      "allOf": [
+        {
+          "$ref": "https://github.com/ufal/atrium-project/docs/templates/shared/atrium_document.schema.json#/$defs/line_key"
+        }
+      ],
+      "additionalProperties": false,
+      "required": [
+        "page",
+        "line",
+        "answers"
+      ],
+      "properties": {
+        "page": {
+          "type": "string",
+          "minLength": 1
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "answers": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "descent"
+          ],
+          "properties": {
+            "descent": {
+              "$ref": "#/$defs/descent"
+            }
+          }
+        }
+      }
+    },
+    "descent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outcome",
+        "path"
+      ],
+      "properties": {
+        "outcome": {
+          "enum": [
+            "term",
+            "meta_text",
+            "unresolved"
+          ],
+          "description": "term: the best path ended in a term; meta_text: L0 said the line is not content; unresolved: every path ended in none_of_these."
+        },
+        "node": {
+          "type": "string",
+          "pattern": "^t:",
+          "description": "The term's node in the tree."
+        },
+        "ids": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "source",
+              "id"
+            ],
+            "properties": {
+              "source": {
+                "enum": [
+                  "amcr",
+                  "teater"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "probability": {
+          "$ref": "#/$defs/probability",
+          "description": "The path's probability: the product of its steps'."
+        },
+        "path": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/step"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "outcome": {
+                "const": "term"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "node",
+              "ids",
+              "probability"
+            ]
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "node"
+                  ]
+                },
+                {
+                  "required": [
+                    "ids"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "node",
+        "question"
+      ],
+      "description": "One request of the path: the node asked about, the level's question, and the answer.",
+      "properties": {
+        "node": {
+          "type": "string",
+          "minLength": 1
+        },
+        "question": {
+          "enum": [
+            "L0_content",
+            "L1g_geographic",
+            "L1_facet",
+            "L2_group",
+            "L3_term",
+            "chunk_final"
+          ]
+        },
+        "chunk": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Which chunk of the node's children, when it has more than one request holds."
+        },
+        "choice": {
+          "type": "string",
+          "minLength": 1
+        },
+        "probabilities": {
+          "type": "object",
+          "minProperties": 2,
+          "maxProperties": 255,
+          "additionalProperties": {
+            "$ref": "#/$defs/probability"
+          }
+        },
+        "p_true": {
+          "$ref": "#/$defs/probability"
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "p_true"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "choice"
+                ]
+              },
+              {
+                "required": [
+                  "probabilities"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "required": [
+            "choice",
+            "probabilities"
+          ],
+          "not": {
+            "required": [
+              "p_true"
+            ]
+          }
+        }
+      ]
+    },
+    "probability": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    }
+  }
+}
