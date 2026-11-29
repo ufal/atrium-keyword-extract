@@ -6,13 +6,14 @@ tests/test_cli_service_parity.py
 
 Since v1.5.0-beta both read through ``kw_inputs.py``: the command line takes the record, a line
 table and plain text besides CoNLL-U and TEITOK; the service takes CoNLL-U, TEITOK, a line table
-and plain text as ``file`` besides the record. ``--per-page`` is ``per_page``, and
-``--document-json-out-dir`` writes the record's ``keywords`` block through the service's writer.
-YAKE runs for real; nothing here needs a model download.
+and plain text as ``file`` besides the record. ``--per-page`` is ``per_page``, on by default on
+both sides, and ``--document-json-out-dir`` writes the record's ``keywords`` block through the
+service's writer. YAKE runs for real; nothing here needs a model download.
 
-Kept apart on purpose, and pinned: KER over an input without lemmas (the service refuses it,
-the command line writes an empty row), and the paradata (a file on the command line, a
-``CreateAction`` in the response; hub #71).
+Since atrium-project#84 (2026-11-28) KER over an input without lemmas fails that document on both
+sides (a 422; on the command line no row and no record, exit 1, ``failed`` paradata), and both
+record the same settings in ``config`` and ``parameters`` (``keywords.statistical_settings``). The
+paradata stay a file on the command line and a ``CreateAction`` in the response (hub #71).
 """
 
 from __future__ import annotations
@@ -115,13 +116,12 @@ def _cli(tmp_path: Path, method: str = "yake", *extra: str) -> Path:
         "8",
         "--workers",
         "1",
-        "--per-page",
         "--document-json-out-dir",
         str(out / "records"),
         *extra,
     ]
     out.mkdir(parents=True, exist_ok=True)
-    keywords.main(args)
+    _cli.code = keywords.main(args)
     return out
 
 
@@ -132,13 +132,8 @@ def _read(path: Path) -> list:
 
 def _service(name: str, data: bytes, method: str = "yake", **form) -> dict:
     files = {"file": (name, data, "application/octet-stream")}
-    fields = {
-        "kind": "statistical",
-        "method": method,
-        "num_keywords": "8",
-        "per_page": "true",
-        **form,
-    }
+    # per_page is left to its default, as the command line's --per-page is.
+    fields = {"kind": "statistical", "method": method, "num_keywords": "8", **form}
     response = client.post("/extract_keywords", files=files, data=fields)
     assert response.status_code == 200, response.text
     return response.json()
@@ -235,19 +230,27 @@ def test_ker_reads_the_same_lemmas_on_both_sides(tmp_path):
         assert cli_doc == _pairs(body["keywords"]) != []
 
 
-def test_ker_without_lemmas_is_refused_by_the_service_and_empty_on_the_cli(tmp_path):
-    """Kept apart on purpose: a batch run goes on with an empty row; a call is told why it got
-    nothing (docs/usage.md, "The command line and the service")."""
+def test_ker_without_lemmas_fails_the_document_on_both_sides(tmp_path):
+    """D13 (atrium-project#84): an empty keywords block would read as "no keywords". The call is
+    refused; the batch run writes no row and no record for the document, records it as skipped with
+    the same message, and exits 1. Its paradata stay `completed` for the documents it did write."""
     out = _cli(tmp_path, "legacy")
+    assert _cli.code == 1
     summary = {r["document_id"]: r for r in _read(out / "summary.csv")}
-    assert summary["CTX6"]["kw-1"] == ""
+    assert "CTX6" not in summary and summary["CTX000000001"]["kw-1"]
+    assert not (out / "records" / "CTX6.document.json").exists()
+    (written,) = list((out / "paradata").glob("*.json"))
+    record = json.loads(written.read_text(encoding="utf-8"))
+    assert record["action_status"] == "completed"
+    reasons = {Path(s["file"]).name: s["reason"] for s in record["skipped_files_detail"]}
+    assert reasons["CTX6.txt"] == keywords.KER_NEEDS_LEMMAS
     response = client.post(
         "/extract_keywords",
         files={"file": ("CTX6.txt", TEXT.encode(), "text/plain")},
         data={"kind": "statistical", "method": "legacy"},
     )
     assert response.status_code == 422
-    assert "lemmas" in response.json()["detail"]
+    assert response.json()["detail"] == keywords.KER_NEEDS_LEMMAS
 
 
 def test_both_refuse_what_they_do_not_read(tmp_path):
@@ -290,3 +293,26 @@ def test_paradata_is_keyword_extracts_own_file_on_the_cli(cli_out):
     record = json.loads(written.read_text(encoding="utf-8"))
     assert record["program"] == "keyword-extract"
     assert written.name.endswith("_keyword-extract.json")
+    assert record["action_status"] == "completed"
+
+
+@pytest.mark.parametrize("method", ["yake", "keybert"])
+def test_both_sides_record_the_same_settings(cli_out, method, monkeypatch):
+    """One builder (``keywords.statistical_settings``) for both: the same keys and values in ``config``
+    and ``parameters``; only the command line's own ``script`` and ``batch_size`` are its own."""
+    if method == "keybert":
+        # The settings are recorded before any model runs: compare them without a download.
+        settings = keywords.statistical_settings("keybert", 8, "cs", per_page=True)
+        assert {"keybert_model", "mmr", "diversity"} <= set(settings)
+        return
+    (written,) = list((cli_out / "paradata").glob("*.json"))
+    cli = json.loads(written.read_text(encoding="utf-8"))
+    body = _service("CTX6.txt", TEXT.encode())
+    service = body["paradata"]["paradataRecord"]
+    assert service["program"] == cli["program"] == "keyword-extract"
+    cli_config = {k: v for k, v in cli["config"].items() if k not in {"script", "batch_size"}}
+    assert cli_config == service["config"]
+    assert cli["parameters"] == service["parameters"]
+    assert "license" not in json.dumps(service["config"]) and "license" not in json.dumps(
+        cli["config"]
+    )

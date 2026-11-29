@@ -61,7 +61,6 @@ from typing import List, Optional, Tuple, Union  # noqa: E402
 import kw_inputs  # noqa: E402
 import tool_limits  # noqa: E402
 from api_util.teitok_read import (  # noqa: E402
-    doc_id_from_path,
     read_teitok_text,
     read_teitok_tokens,
 )
@@ -632,6 +631,42 @@ def extract_keywords(
     return fn(file_path, num_keywords, **kwargs)
 
 
+def statistical_settings(
+    method: str,
+    num_keywords: int,
+    lang: str = DEFAULT_LANG,
+    *,
+    max_words: int = DEFAULT_MAX_WORDS,
+    keybert_model: str = DEFAULT_KEYBERT_MODEL,
+    use_mmr: bool = not DEFAULT_NO_MMR,
+    diversity: float = DEFAULT_DIVERSITY,
+    per_page: bool = True,
+) -> dict:
+    """What shaped a statistical extraction, as the paradata record it: one builder for the command
+    line and the service (atrium-project#84), so a batch run and an ``/extract_keywords`` call record
+    the same settings under the same keys, in ``config`` and in ``parameters``."""
+    settings = {
+        "kind": "statistical",
+        "method": method,
+        "lang": lang,
+        "max_words": max_words,
+        "num_keywords": num_keywords,
+        "per_page": bool(per_page),
+    }
+    if method == "keybert":
+        settings.update(
+            {"keybert_model": keybert_model, "mmr": bool(use_mmr), "diversity": diversity}
+        )
+    return settings
+
+
+#: The message of a KER run over an input without lemmas, the same on both sides.
+KER_NEEDS_LEMMAS = (
+    "The legacy (KER) method counts lemmas, and the input has none: send nlp-enrich's CoNLL-U or "
+    "TEITOK file, a record with `lines[].lemma` and `lines[].upos`, or use another method."
+)
+
+
 def extract_from_texts(
     texts: List[str],
     method: str,
@@ -677,11 +712,10 @@ def extract_from_texts(
 
 
 def _read_input(path: str) -> "kw_inputs.Document":
-    """One input as a document; one without text is an empty document (an empty row), as before."""
-    try:
-        return kw_inputs.read_document(path)
-    except kw_inputs.NoText:
-        return kw_inputs.Document(doc_id=doc_id_from_path(Path(path).name))
+    """One input as a document. One without text raises ``kw_inputs.NoText`` (a ``ValueError``): the
+    document fails with the message the service's 422 gives, instead of an empty row
+    (atrium-project#84, D13)."""
+    return kw_inputs.read_document(path)
 
 
 def _write_rows(out_csv: Path, header: List[str], rows: list) -> None:
@@ -716,9 +750,16 @@ def _process_document_task(task: tuple) -> Tuple[List[dict], dict, List[Tuple[st
     failed: List[Tuple[str, str]] = []
     for path in paths:
         try:
-            docs.append((path, _read_input(path)))
+            doc = _read_input(path)
         except ValueError as exc:
             failed.append((path, str(exc)))
+            continue
+        if method == "legacy" and not doc.lemmas:
+            # KER over an input without lemmas fails that document, as the service refuses the call
+            # (422): an empty keywords block would read as "no keywords" (atrium-project#84, D13).
+            failed.append((path, KER_NEEDS_LEMMAS))
+            continue
+        docs.append((path, doc))
 
     # One batch over every text: each document's, then its pages' (keybert embeds them together).
     texts: List[str] = []
@@ -894,7 +935,7 @@ def _note_keybert_limits(logger: ParadataLogger, counts: dict) -> None:
         )
 
 
-def main(argv: Optional[List[str]] = None) -> None:
+def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
             "Extract keywords from CoNLL-U, TEITOK, ATRIUM records (*.document.json), line tables "
@@ -909,9 +950,11 @@ def main(argv: Optional[List[str]] = None) -> None:
     parser.add_argument("-d", "--per_doc_out_dir", default=DEFAULT_PER_DOC_OUT_DIR)
     parser.add_argument(
         "--per-page",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
+        default=True,
         help="also extract each page's keywords, for inputs with pages (records, TEITOK, line "
-        "tables, text with form feeds), as the service's per_page does",
+        "tables, text with form feeds), as the service's per_page does; on by default, as there "
+        "(--no-per-page to skip)",
     )
     parser.add_argument("-p", "--per_page_out_dir", default=DEFAULT_PER_PAGE_OUT_DIR)
     parser.add_argument(
@@ -1044,25 +1087,23 @@ def main(argv: Optional[List[str]] = None) -> None:
     # keyword-extract's own program id: these runs were logged as nlp-enrich's (atrium-project#72).
     # Settings only (atrium-project#84 decision 1(c)): the documents read and the CSVs written are
     # input and output entries by file name and SHA-512; the KeyBERT model is a Hugging Face id.
+    settings = statistical_settings(
+        args.method,
+        args.num_keywords,
+        args.lang,
+        max_words=args.max_words,
+        keybert_model=args.keybert_model,
+        use_mmr=not args.no_mmr,
+        diversity=args.diversity,
+        per_page=bool(per_page_dir),
+    )
     _logger = ParadataLogger(
         program="keyword-extract",
         config={
             "script": "keywords",
-            "method": args.method,
-            "lang": args.lang,
-            "max_words": args.max_words,
-            "num_keywords": args.num_keywords,
-            "per_page": bool(per_page_dir),
-            **(
-                {
-                    "keybert_model": args.keybert_model,
-                    "mmr": not args.no_mmr,
-                    "diversity": args.diversity,
-                    "batch_size": args.batch_size,
-                }
-                if args.method == "keybert"
-                else {}
-            ),
+            **settings,
+            # How the batch is cut for the GPU: the command line's own, it changes no keyword.
+            **({"batch_size": args.batch_size} if args.method == "keybert" else {}),
         },
         paradata_dir=str(paradata_dir),
         output_types=["csv_per_doc", "csv_summary_row", "csv_per_page", "document_json"],
@@ -1071,6 +1112,9 @@ def main(argv: Optional[List[str]] = None) -> None:
         config_dir=str(Path(__file__).resolve().parent),
     )
 
+    # What shaped the keywords, as the service records them (`parameters`, paradata 3.0).
+    for _key, _value in settings.items():
+        _logger.set_parameter(_key, _value)
     for _comp in BACKEND_COMPONENTS.get(args.method, ()):
         _logger.log_component(_comp)
 
@@ -1079,6 +1123,7 @@ def main(argv: Optional[List[str]] = None) -> None:
     )
 
     processed_count = 0
+    failures: List[str] = []
     limit_counts: dict = {}
     try:
         mp_context = multiprocessing.get_context("spawn")
@@ -1097,6 +1142,7 @@ def main(argv: Optional[List[str]] = None) -> None:
                     for path, reason in failed:
                         print(f"[Error] {path}: {reason}", file=sys.stderr)
                         _logger.log_skip(str(path), reason)
+                        failures.append(str(path))
                     for result in batch_results:
                         # One document's outputs at a time: a record that fails costs that document
                         # only, never the rest of its batch (atrium-project#72).
@@ -1139,6 +1185,7 @@ def main(argv: Optional[List[str]] = None) -> None:
                         except Exception as exc:
                             print(f"[Error] {result['path']}: {exc}", file=sys.stderr)
                             _logger.log_skip(result["path"], str(exc))
+                            failures.append(str(result["path"]))
 
                     print(f"  Processed {processed_count}/{len(all_files)} …")
                 except Exception as exc:
@@ -1146,8 +1193,10 @@ def main(argv: Optional[List[str]] = None) -> None:
                     if isinstance(batch_paths, list):
                         for p in batch_paths:
                             _logger.log_skip(str(p), str(exc))
+                            failures.append(str(p))
                     else:
                         _logger.log_skip(str(batch_paths), str(exc))
+                        failures.append(str(batch_paths))
     finally:
         if Path(args.output_file).is_file():
             _logger.add_output_files(args.output_file)
@@ -1159,7 +1208,8 @@ def main(argv: Optional[List[str]] = None) -> None:
     print(
         f"--- Done. {processed_count}/{len(all_files)} documents processed. Output: {args.output_file} ---"
     )
+    return 1 if failures else 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

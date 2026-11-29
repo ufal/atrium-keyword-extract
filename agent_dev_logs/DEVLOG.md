@@ -1495,3 +1495,23 @@ Documentation only; no code, test or configuration change.
   re-run at this tag, since its paradata name #84's PR heads; `doc-schema-v2`'s tag, asked of motyc on
   atrium-project#84.
 * Logs only; not pushed.
+
+## 2026-11-28 (later) — atrium-project#84 / #10: one run, two entry points (record 2.0, paradata 3.0)
+
+* **Asked (K4TEL):** after the release, the command line and the service aligned once more on record 2.0 and
+  paradata 3.0; `agent-skill` aligned with `test`.
+* **Changed (not pushed):** one builder for the statistical settings (`keywords.statistical_settings`), in `config` and
+  `parameters` on both sides; the service used to record only kind, method and count. `--per-page` is on by default,
+  as `per_page`. KER over an input without lemmas, and a document without text, fail that document with the
+  service's message (`KER_NEEDS_LEMMAS`, `kw_inputs.NoText`) instead of an empty row or an empty `keywords` block. A
+  run with a failed document exits 1, the document listed as skipped (`keywords.py`, `openrouter_client.py`,
+  `ollama_client.py`, `llm_run.py`); the three LLM command lines write nothing for a document whose inference partly
+  failed (they wrote the rows that succeeded). The vocabulary's per-source licence left `config`: the terms are the
+  components' (`amcr_vocab`, `teater_data`).
+* **Tests:** `test_cli_service_parity.py` no longer forces `per_page`, compares both sides' `config` and `parameters`,
+  and pins the KER refusal on both; `test_openrouter_client.py` pins the partly failed document. 1090 passed,
+  4 skipped; coverage 77.0 % (floor 50).
+* **Delivered (11-29), not pushed:** these changes as `v2-beta-post` → `test` (atrium-project#84); the skill branch
+  derived from that tree as `agent-skill-v2-beta` → `agent-skill` (the hub's drift check aligned, its `skill-validate`
+  steps replayed); the `gh-pages` card regenerated for v2.0.0-beta.
+

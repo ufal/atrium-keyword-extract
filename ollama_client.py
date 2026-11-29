@@ -446,6 +446,9 @@ def main(argv: Optional[List[str]] = None) -> None:
                 args.document_json_dir = doc_json_scratch_dir
 
         total_processed = total_errors = total_aborted = 0
+        # Documents whose pass failed (an inference error, an abort) or raised: each writes
+        # nothing, and any of them fails the run (D13, atrium-project#84).
+        failed_docs: list = []
         #: doc_id -> the record THIS RUN wrote. See openrouter_client.py: the scratch dir
         #: already holds the caller's baseline, so it cannot be discovered by globbing.
         document_records: dict = {}
@@ -490,7 +493,18 @@ def main(argv: Optional[List[str]] = None) -> None:
 
                 outcome = classify_outcome(results, stats)
 
-                if results:
+                if outcome == OUTCOME_FAILED:
+                    # Any failed row fails the document, results for the other rows included: an
+                    # incomplete pass writes nothing, as the service answers an error (D13).
+                    tqdm.write(
+                        f"  -> nothing written for {f.name}: {stats['skipped_error']} inference "
+                        f"error(s){', aborted' if stats.get('aborted') else ''}"
+                    )
+                    logger.log_skip(
+                        f.name, "Inference failed; an incomplete document writes nothing."
+                    )
+                    failed_docs.append(f.name)
+                elif results:
                     with open(out_file, "w", encoding="utf-8") as out_f:
                         json.dump(results, out_f, indent=4, ensure_ascii=False)
                     # The document read and the keywords written, by file name and SHA-512.
@@ -505,13 +519,6 @@ def main(argv: Optional[List[str]] = None) -> None:
                     # (atrium-project#49).
                     tqdm.write(f"  -> 0 records: the model located nothing enrichable in {f.name}")
                     logger.log_skip(f.name, "No records produced (model located nothing).")
-                elif outcome == OUTCOME_FAILED:
-                    tqdm.write(
-                        f"  -> 0 records: every inference call for {f.name} failed "
-                        f"({stats['skipped_error']} error(s)"
-                        f"{', aborted' if stats.get('aborted') else ''})"
-                    )
-                    logger.log_skip(f.name, "No records produced (inference failed).")
                 else:  # OUTCOME_NOT_ASKED
                     tqdm.write(
                         f"  -> 0 records: nothing in {f.name} was ever sent to the model "
@@ -542,6 +549,7 @@ def main(argv: Optional[List[str]] = None) -> None:
             except Exception as exc:
                 tqdm.write(f"  Critical error on {f.name}: {exc}")
                 logger.log_skip(f.name, str(exc))
+                failed_docs.append(f.name)
 
         print(
             f"\n=== Run complete ===\n"
@@ -570,6 +578,9 @@ def main(argv: Optional[List[str]] = None) -> None:
             out_path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(next(iter(document_records.values())), out_path)
             print(f"[document] Record written → {out_path}", flush=True)
+
+        if failed_docs:
+            sys.exit(1)
 
 
 if __name__ == "__main__":

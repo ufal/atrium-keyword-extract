@@ -108,7 +108,9 @@ def vocabulary_provenance(vocab_path: str) -> Dict[str, Any]:
                        are the run's input entries, by file name and SHA-512:
                        atrium-project#84 decisions 1, 2; the sidecar's SHA-256s of the
                        taxonomy files are not copied, so no SHA-256 reaches the paradata)
-      ``sources``      per source: records, licence and pinned ref
+      ``sources``      per source: records and pinned ref. A source's licence terms are its
+                       component's (``components``, through ``log_component``): a fact listed
+                       once, beside the component, never in ``config`` (atrium-project#84)
       ``components``   para_config component names to pass to ``log_component``
     """
     meta_path = Path(vocab_path).with_suffix(".meta.json")
@@ -125,7 +127,6 @@ def vocabulary_provenance(vocab_path: str) -> Dict[str, Any]:
             continue
         sources[name] = {
             "records": source.get("records"),
-            "license": source.get("license"),
             # TEATER pins a commit; AMCR has no equivalent, so the harvest endpoint is
             # the closest thing to a version it can offer.
             "ref": source.get("snapshot_ref") or source.get("endpoint"),

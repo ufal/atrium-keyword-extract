@@ -691,10 +691,14 @@ def test_shipped_vocabulary_declares_both_sources_cc0():
     what a run's effective licence is computed from."""
     from vocab_manager import vocabulary_provenance
 
-    prov = vocabulary_provenance(str(_repo_root() / "data_samples" / "vocab" / "union_nested.json"))
+    shipped = _repo_root() / "data_samples" / "vocab" / "union_nested.json"
+    prov = vocabulary_provenance(str(shipped))
     assert prov["components"] == ["amcr_vocab", "teater_data"]
-    assert {s["license"] for s in prov["sources"].values()} == {"CC0"}
+    meta = json.loads(shipped.with_suffix(".meta.json").read_text(encoding="utf-8"))
+    assert {source["license"] for source in meta["sources"]} == {"CC0"}
     assert "taxonomy" not in prov and "sha256" not in json.dumps(prov)
+    # The terms are the components' (para_config.txt), never a run's `config` (atrium-project#84).
+    assert "license" not in json.dumps(prov)
 
     text = (_repo_root() / "para_config.txt").read_text(encoding="utf-8")
     declared = {
