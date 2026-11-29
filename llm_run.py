@@ -18,7 +18,6 @@ except ImportError:
     pass
 import datetime  # noqa: E402
 import enum  # noqa: E402
-import hashlib  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
 import time  # noqa: E402
@@ -36,7 +35,8 @@ from llm_client_shared import (  # noqa: E402
     composite_half_variants,
     composite_halves_from_config,
     offered_composite_halves,
-    redact_secrets,
+    paradata_config,
+    run_input_files,
 )
 from llm_utils import (  # noqa: E402
     CONTEXT_RESERVED,
@@ -391,20 +391,18 @@ def main(config_path: str = "llm_config.txt", download: Optional[List[str]] = No
             )
     log_gpu_info()
 
-    # D3 (issue #6): every run injects the AMCR + TEATER vocabulary into its prompt,
-    # and until now the paradata recorded neither which build of it was used nor that
-    # it was used at all. vocab_build.py has always written the identity beside the
-    # artifact — taxonomy sha256s, tool version, TEATER's pinned commit — and nothing
-    # read it. Empty for a legacy or auto-synced vocabulary with no sidecar; a run
-    # must not fail over missing provenance.
+    # D3 (issue #6): every run injects the AMCR + TEATER vocabulary into its prompt, and the
+    # paradata say which build: its tool version, terms and sources (vocabulary_provenance), and
+    # the vocabulary file and its sidecar as input entries by SHA-512 (atrium-project#84). Empty
+    # for a legacy or auto-synced vocabulary with no sidecar; a run must not fail over it.
     provenance = vocabulary_provenance(VOCAB_PATH)
 
     logger = ParadataLogger(
         program="keyword-extract",
         config={
-            # HF_TOKEN may be in llm_config.txt; paradata is published with the record.
-            **redact_secrets(config),
-            "output_dir_resolved": str(OUTPUT_DIR),
+            # HF_TOKEN may be in llm_config.txt; paradata is published with the record, and
+            # holds settings only, never a file or folder (atrium-project#84 decision 1(c)).
+            **paradata_config(config),
             "backend": BACKEND,
             "include_non_text": INCLUDE_NON_TEXT,
             "min_char_count": MIN_CHAR_COUNT,
@@ -414,12 +412,16 @@ def main(config_path: str = "llm_config.txt", download: Optional[List[str]] = No
         },
         paradata_dir=PARADATA_DIR,
         output_types=["json"],
+        config_dir=str(Path(__file__).resolve().parent),
     )
 
     # Both vocabulary sources are CC0 (atrium-project#6) and declared *conditional*
     # in para_config.txt, so they enter a run's effective licence only when named
     # here. Logged per source actually present in the build, not hard-wired to both:
     # an AMCR-only artifact must not claim it used TEATER data.
+    # The config file, the vocabulary, the prompt template and the composite halves read, by file
+    # name and SHA-512 (decisions 1, 2): the template's entry is what tells two prompts apart.
+    logger.add_input_files(*run_input_files(config, VOCAB_PATH, config_file=config_path))
     print(prompt_template.describe(config))
     for component in provenance.get("components", []):
         logger.log_component(component)
@@ -504,12 +506,9 @@ def main(config_path: str = "llm_config.txt", download: Optional[List[str]] = No
         EnrichmentModel = build_schema(surviving_terms, halves)
         halves_offered = offered_composite_halves(surviving_terms, halves)
 
-        # What the model was told, as one fingerprint (D3): the instructions, the flags, the
-        # vocabulary build, its grouping and its truncation all change it, so two runs with
-        # the same sha256 got the same system prompt, whatever checkout they ran from.
-        prompt_sha256 = hashlib.sha256(system_prompt.encode("utf-8")).hexdigest()
+        # What shaped the prompt (D3): the template and the vocabulary are input entries by
+        # SHA-512 (atrium-project#84 decisions 1, 2); these are the settings that build it from them.
         logger.config["prompt"] = {
-            "sha256": prompt_sha256,
             "terms_offered": len(surviving_terms) - 1,
             "context_window": context_window,
             # The category enum takes either case of a label's first letter (build_schema):
@@ -521,23 +520,24 @@ def main(config_path: str = "llm_config.txt", download: Optional[List[str]] = No
             "composite_halves": len(halves_offered),
         }
         print(
-            f"  prompt: sha256 {prompt_sha256[:16]}…, {len(surviving_terms) - 1} vocabulary "
-            f"terms offered, served window {context_window} tokens"
+            f"  prompt: {len(surviving_terms) - 1} vocabulary terms offered, served window "
+            f"{context_window} tokens"
         )
 
-        # The vocabulary cut, recorded as the service records it (atrium-project#53): a term
+        # The vocabulary budget, recorded as the service records it (atrium-project#53): a term
         # past the budget is out of the model's reach, so a run scored against the whole
-        # vocabulary has to say how much of it the model was offered.
+        # vocabulary has to say how much of it the model was offered. A selection of the
+        # vocabulary, not a cut of the document: `sampled` (atrium-project#84).
         offered = len(prompt_template.vocabulary_terms(vocab_data, excluded_themes))
         vocab_cut = offered - len(surviving_terms)
         if vocab_cut > 0:
             logger.note_limit(
                 "vocab_prompt_budget_tokens",
                 max_input_tokens,
-                "trimmed",
+                "sampled",
                 vocab_cut,
-                f"{vocab_cut} of {offered - 1} vocabulary terms were left out of the prompt: they "
-                f"do not fit its {max_input_tokens}-token budget (context window {context_window} "
+                f"{offered - 1 - vocab_cut} of {offered - 1} vocabulary terms went into the prompt: the "
+                f"rest do not fit its {max_input_tokens}-token budget (context window {context_window} "
                 "- CONTEXT_RESERVED); raise MAX_MODEL_LEN or use a model with a larger window",
             )
 
@@ -594,6 +594,9 @@ def main(config_path: str = "llm_config.txt", download: Optional[List[str]] = No
         total_processed = 0
         total_errors = 0
         total_aborted = 0
+        # Documents whose pass failed (an inference error, an abort) or raised: each writes
+        # nothing, and any of them fails the run (D13, atrium-project#84).
+        failed_docs: list = []
         total_input_tokens = 0
         total_output_tokens = 0
         total_inference_seconds = 0.0
@@ -655,16 +658,26 @@ def main(config_path: str = "llm_config.txt", download: Optional[List[str]] = No
                 total_input_tokens += doc_stats.get("total_input_tokens", 0)
                 total_output_tokens += doc_stats.get("total_output_tokens", 0)
                 total_inference_seconds += doc_stats.get("total_inference_seconds", 0.0)
+                if doc_stats.get("narrowed_context"):
+                    # (atrium-project#84) llm_utils.process_document rebuilt these prompts with
+                    # fewer neighbouring lines to fit the model's input budget: `split`.
+                    logger.note_limit(
+                        "llm_context_window",
+                        context_window,
+                        "split",
+                        doc_stats["narrowed_context"],
+                        "prompt(s) over the model's input budget (context window - MAX_NEW_TOKENS) "
+                        "were rebuilt with fewer neighbouring lines; every target line was sent whole",
+                    )
                 if doc_stats.get("truncated_inputs"):
-                    # (atrium-project#53) llm_utils.process_document cut these prompts to the
-                    # model's input budget; the paradata says so.
+                    # A target line over the budget even with no context: the note raises
+                    # ContentLimitError and the document fails (D13); nothing of it is written.
                     logger.note_limit(
                         "llm_context_window",
                         context_window,
                         "trimmed",
                         doc_stats["truncated_inputs"],
-                        "prompt(s) longer than the model's input budget (context window - "
-                        "MAX_NEW_TOKENS) were cut at the end before inference",
+                        "target line(s) longer than the model's input budget with no context",
                     )
 
                 print(
@@ -673,17 +686,25 @@ def main(config_path: str = "llm_config.txt", download: Optional[List[str]] = No
                     f"errors={doc_stats['skipped_error']}" + (" [ABORTED]" if was_aborted else "")
                 )
 
-                if enriched_results:
+                if was_aborted or doc_stats.get("skipped_error"):
+                    # An incomplete pass writes nothing, results for the other lines included, as
+                    # the service answers an error (D13); the abort marker below says why.
+                    print(f"  -> nothing written for {input_file.name}: the inference failed")
+                    logger.log_skip(
+                        input_file.name, "Inference failed; an incomplete document writes nothing."
+                    )
+                    failed_docs.append(input_file.name)
+                elif enriched_results:
                     with open(out_file, "w", encoding="utf-8") as out_f:
                         json.dump(enriched_results, out_f, indent=4, ensure_ascii=False)
+                    # The document read and the keywords written, by file name and SHA-512.
+                    logger.add_input_files(input_file)
+                    logger.add_output_files(out_file)
                     print(f"  -> {len(enriched_results)} records → {out_file.name}")
                     logger.log_success("json", count=1)
                     logger.log_document_success()
                 else:
-                    logger.log_skip(
-                        input_file.name,
-                        "No lines passed quality filter or all inference calls failed.",
-                    )
+                    logger.log_skip(input_file.name, "No lines passed the quality filter.")
 
                 if was_aborted:
                     _write_abort_marker(
@@ -697,6 +718,7 @@ def main(config_path: str = "llm_config.txt", download: Optional[List[str]] = No
             except Exception as exc:
                 print(f"  Critical error on {input_file.name}: {exc}")
                 logger.log_skip(input_file.name, str(exc))
+                failed_docs.append(input_file.name)
 
             finally:
                 if BACKEND == "transformers" and not is_gguf:
@@ -722,6 +744,8 @@ def main(config_path: str = "llm_config.txt", download: Optional[List[str]] = No
             f"    avg speed:               {_avg_in:.0f} in tok/s, {_avg_out:.0f} out tok/s"
         )
         logger.finalize(input_total=len(input_files))  # CHANGED
+        if failed_docs:
+            sys.exit(1)
 
 
 if __name__ == "__main__":

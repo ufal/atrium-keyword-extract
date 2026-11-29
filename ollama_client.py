@@ -68,10 +68,11 @@ from llm_client_shared import (
     is_document_level,
     is_record_input,
     load_config,
+    paradata_config,
     prompt_contradictions,
-    redact_secrets,
     repo_path,
     run_document_level,
+    run_input_files,
     run_line_level,
     write_document_record,
 )
@@ -206,8 +207,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
         choices=["full", "standard", "minimal"],
         default="full",
         help=(
-            "Cue profile of a .md input (atrium-project#70), named by the record's "
-            "regenerable.markdown recipe after a document-mode run. full keeps every layout cue."
+            "Kept for compatibility, with no effect: record schema 2.0 holds no regenerable.markdown "
+            "recipe (atrium-project#84), which this profile used to be recorded in."
         ),
     )
     parser.add_argument(
@@ -298,16 +299,19 @@ def main(argv: Optional[List[str]] = None) -> None:
     logger = ParadataLogger(
         program=PROGRAM,
         config={
-            **redact_secrets(config),
+            **paradata_config(config),
             "backend": "ollama",
             "model": model,
             "host": host,
-            "output_dir_resolved": str(output_dir),
             **({"vocabulary": provenance} if provenance else {}),
         },
         paradata_dir=paradata_dir,
+        config_dir=str(Path(__file__).resolve().parent),
         output_types=["json"],
     )
+    # The config file, the vocabulary, the prompt template and the composite halves read, by file
+    # name and SHA-512 (atrium-project#84 decisions 1, 2).
+    logger.add_input_files(*run_input_files(config, vocab_path, config_file=args.config))
     print(prompt_template.describe(config))
     for component in provenance.get("components", []):
         logger.log_component(component)
@@ -442,6 +446,9 @@ def main(argv: Optional[List[str]] = None) -> None:
                 args.document_json_dir = doc_json_scratch_dir
 
         total_processed = total_errors = total_aborted = 0
+        # Documents whose pass failed (an inference error, an abort) or raised: each writes
+        # nothing, and any of them fails the run (D13, atrium-project#84).
+        failed_docs: list = []
         #: doc_id -> the record THIS RUN wrote. See openrouter_client.py: the scratch dir
         #: already holds the caller's baseline, so it cannot be discovered by globbing.
         document_records: dict = {}
@@ -486,9 +493,23 @@ def main(argv: Optional[List[str]] = None) -> None:
 
                 outcome = classify_outcome(results, stats)
 
-                if results:
+                if outcome == OUTCOME_FAILED:
+                    # Any failed row fails the document, results for the other rows included: an
+                    # incomplete pass writes nothing, as the service answers an error (D13).
+                    tqdm.write(
+                        f"  -> nothing written for {f.name}: {stats['skipped_error']} inference "
+                        f"error(s){', aborted' if stats.get('aborted') else ''}"
+                    )
+                    logger.log_skip(
+                        f.name, "Inference failed; an incomplete document writes nothing."
+                    )
+                    failed_docs.append(f.name)
+                elif results:
                     with open(out_file, "w", encoding="utf-8") as out_f:
                         json.dump(results, out_f, indent=4, ensure_ascii=False)
+                    # The document read and the keywords written, by file name and SHA-512.
+                    logger.add_input_files(f)
+                    logger.add_output_files(out_file)
                     tqdm.write(f"  -> {len(results)} records -> {out_file.name}")
                     logger.log_success("json", count=1)
                     logger.log_document_success()
@@ -498,13 +519,6 @@ def main(argv: Optional[List[str]] = None) -> None:
                     # (atrium-project#49).
                     tqdm.write(f"  -> 0 records: the model located nothing enrichable in {f.name}")
                     logger.log_skip(f.name, "No records produced (model located nothing).")
-                elif outcome == OUTCOME_FAILED:
-                    tqdm.write(
-                        f"  -> 0 records: every inference call for {f.name} failed "
-                        f"({stats['skipped_error']} error(s)"
-                        f"{', aborted' if stats.get('aborted') else ''})"
-                    )
-                    logger.log_skip(f.name, "No records produced (inference failed).")
                 else:  # OUTCOME_NOT_ASKED
                     tqdm.write(
                         f"  -> 0 records: nothing in {f.name} was ever sent to the model "
@@ -523,18 +537,11 @@ def main(argv: Optional[List[str]] = None) -> None:
                         doc_id,
                         results,
                         args.document_json_dir,
-                        run_id=logger.run_id,
-                        run_uuid=logger.run_uuid,
-                        paradata_ref=logger.paradata_ref,
-                        # Nothing enriched means no `*_enriched.json` on disk to link to.
-                        enriched_path=out_file if results else None,
-                        used_markdown_input=document_mode,
-                        detail=args.detail,
-                        license_detail=logger.get_license_block(),
                         # Same directory the prompt vocabulary was loaded from, so
                         # entities[].pid resolves against the artifacts this run actually
                         # used rather than resolve_pid's built-in default path.
                         vocab_dir=os.path.dirname(vocab_path) or ".",
+                        logger=logger,
                     )
                     if record_path is not None:
                         document_records[doc_id] = Path(record_path)
@@ -542,6 +549,7 @@ def main(argv: Optional[List[str]] = None) -> None:
             except Exception as exc:
                 tqdm.write(f"  Critical error on {f.name}: {exc}")
                 logger.log_skip(f.name, str(exc))
+                failed_docs.append(f.name)
 
         print(
             f"\n=== Run complete ===\n"
@@ -570,6 +578,9 @@ def main(argv: Optional[List[str]] = None) -> None:
             out_path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(next(iter(document_records.values())), out_path)
             print(f"[document] Record written → {out_path}", flush=True)
+
+        if failed_docs:
+            sys.exit(1)
 
 
 if __name__ == "__main__":
