@@ -1,6 +1,6 @@
 # Strategy — [atrium-project#84](https://github.com/ufal/atrium-project/issues/84) (doc-schema-v2): atrium-keyword-extract's part
 
-> _**Refreshed 2026-11-29**: Status — 11-29 (the command line aligned with the service once more, for `v2-beta-post`; the skill branch for `agent-skill-v2-beta`; not pushed)._
+> _**Refreshed 2026-11-29**: Status — 11-29 (the command line aligned with the service once more, #11; the skill branch, #12; in review)._
 > _**Refreshed 2026-11-28**: Status — 11-28 (merged and released as `v2.0.0-beta`; the hub's lanes, the chain sample at the tags and `doc-schema-v2` next)._
 > _**Refreshed 2026-11-27 (evening)**: Status — 11-27 (evening) (ARÚP's answers on atrium-project#84, comment 7; the PR adjusted)._
 > _**Refreshed 2026-11-27**: Status — 11-27 (the non-A options of atrium-project#84 prepared, not pushed)._
@@ -22,10 +22,10 @@
 > superseded._
 
 **Status (2026-11-29)**: 🟡 **After the release, the command line aligned with the service once more on record 2.0 and
-paradata 3.0 (atrium-project#84, atrium-project#10): the statistical settings in `config` and `parameters` on both sides; KER
-without lemmas and a document without text fail that document; `--per-page` on by default; the LLM command lines write
-nothing for a failed document and exit 1; vocabulary terms in `components`. Prepared, not pushed: `v2-beta-post` →
-`test`, then `agent-skill-v2-beta` → `agent-skill` and the regenerated `gh-pages` card. No release in this round (a
+paradata 3.0 (atrium-project#84, atrium-project#10): the statistical settings in `config` and `parameters` on both
+sides; KER without lemmas and a document without text fail that document; `--per-page` on by default; the LLM command
+lines write nothing for a failed document and exit 1; vocabulary terms in `components`. In review: #11 (`v2-beta-post`
+→ `test`), then #12 (`agent-skill-v2-beta` → `agent-skill`); the `gh-pages` card deployed. No release in this round (a
 v2.0.1-beta to be proposed after the merges); `doc-schema-v2` waits for motyc on #84.**
 
 **Status (2026-11-28)**: 🟢 **Released as `v2.0.0-beta` (`e93cc67`, 11-28): #10 squash-merged (`7fb2a58`, atrium-project#84's decisions 1, 2) after the re-pin to the hub's `ff0a8ea` (`v1`), with no samples to make again; the release run is green and the images are certified. Next, in the hub: the chain sample re-run at this tag, both E2E lanes on the `2.0.0-beta` images, and `doc-schema-v2`'s tag (motyc is asked on atrium-project#84). See the DEVLOG entry of 11-28.** _(superseded 11-29: the alignment after the release)_
