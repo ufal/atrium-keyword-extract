@@ -1,5 +1,7 @@
 # Strategy — [atrium-project#84](https://github.com/ufal/atrium-project/issues/84) (doc-schema-v2): atrium-keyword-extract's part
 
+> _**Refreshed 2026-11-30** (Status — 11-30: a failed extraction fails the call and the run; the paradata file names)._
+>
 > _**Refreshed 2026-11-29**: Status — 11-29 (the command line aligned with the service once more, #11; the skill branch, #12; in review)._
 > _**Refreshed 2026-11-28**: Status — 11-28 (merged and released as `v2.0.0-beta`; the hub's lanes, the chain sample at the tags and `doc-schema-v2` next)._
 > _**Refreshed 2026-11-27 (evening)**: Status — 11-27 (evening) (ARÚP's answers on atrium-project#84, comment 7; the PR adjusted)._
@@ -20,6 +22,8 @@
 > This file is this repository's slice only; its 11-11 version was written before the
 > issue existed. The section "2026-11-12" is the current reading; where the 11-11 text below differs, it is
 > superseded._
+
+**Status (2026-11-30)**: 🟡 **Prepared for v2.0.1-beta (not pushed): a YAKE or KeyBERT error fails the call (500) and the run's documents instead of giving an empty keyword list; paradata file names that cannot collide. See "Status — 11-30".**
 
 **Status (2026-11-29)**: 🟡 **After the release, the command line aligned with the service once more on record 2.0 and
 paradata 3.0 (atrium-project#84, atrium-project#10): the statistical settings in `config` and `parameters` on both
@@ -202,6 +206,19 @@ atrium-project#84 round 8 (comment 3's update): `forms` gone, decode verdicts ap
 - **aiscr-docs-pipeline#6** (this step) still has the statistical keywords in nlp-enrich: a question for the meeting.
 - **Ronald's answers (11-17):** nothing for this step.
 - **The tag:** after the pilot run on the cluster.
+
+## Status — 11-30: fail-fast and file names (v2.0.1-beta)
+
+- `keywords.py`: `KeywordExtractionError`, apart from `KeywordBackendError` (a method that cannot load). `_yake_from_text`
+  and `_keybert_from_texts` raise it where they printed a warning and returned `[]`: an empty list read as "no
+  keywords" and was written into the record (D13).
+- `service/api.py`: 500 "The <method> method failed; no keywords are returned or written: …", no record written; the
+  slot is released.
+- The command line: a failed batch's documents get no row and no record, are listed as skipped in the paradata, and
+  the run exits 1 (the existing task handling, now reached).
+- `tests/test_extraction_failure.py` (7; 5 fail on the old code); `docs/usage.md` and `service/README.md`.
+- `atrium_paradata.py`: byte-identical to the hub's canonical module with `ParadataLogger.file_stem`; two runs in one
+  second wrote one paradata file before. The hub-ref pin moves after the hub's PR merges.
 
 ## Depends on
 

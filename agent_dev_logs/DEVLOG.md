@@ -1532,3 +1532,17 @@ Documentation only; no code, test or configuration change.
   67.2 % (floor 50); ruff 0.15.18 check and format clean.
 * **Left as is:** the line mode (`--lines` exits 2); `decision_client.py` (byte-identical).
 * **Not pushed;** no release. The files and the rewritten issue body delivered for review.
+
+## 2026-11-30 — atrium-project#84 fail-fast and file names; #16, #67, #83, #14
+
+* **atrium-project#84:** a YAKE or KeyBERT error raises `KeywordExtractionError`: the service answers 500 and writes
+  no record, the command line fails that batch's documents and exits 1 (it gave an empty keyword list with a
+  warning); `tests/test_extraction_failure.py` (7); `docs/usage.md`, `service/README.md`. `atrium_paradata.py`
+  (file names `<run_id>-<8 hex>_<program>.json`), `docs/reference/outputs.md`.
+* **atrium-project#16:** `.gitattributes` keeps `agent_dev_logs/` out of the release archives.
+* **atrium-project#67 R7 / #83:** `.dockerignore` leaves `decision_client.py`, `dm_run.py` and `decisions/` out of the
+  image; `tools/ci/image_closure.py` clean.
+* **atrium-project#14:** `.coveragerc` floor 70 (the test lane measured 77.04 % on 11-29).
+* **Tests:** the suite (`-m "not slow" --cov`, here without KeyBERT's models) 1044 passed, 8 skipped, coverage 70.50 %
+  (floor 70); ruff check and format clean; `tools/docs_check.py` OK.
+* **Not pushed;** no release. Per-PR archives with their descriptions delivered.
