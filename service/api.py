@@ -904,6 +904,12 @@ async def _run(
                 raise HTTPException(
                     500, f"The {method} method is not available in this image: {exc}"
                 ) from exc
+            except kw.KeywordExtractionError as exc:
+                # A method that fails mid-extraction fails the call: an empty keywords block would
+                # read as "no keywords", and the record would be written with it (D13, #84).
+                raise HTTPException(
+                    500, f"The {method} method failed; no keywords are returned or written: {exc}"
+                ) from exc
         if engine is not None:
             controlled_out = await loop.run_in_executor(None, _run_controlled, doc, doc_id, engine)
     finally:

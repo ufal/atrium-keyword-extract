@@ -72,7 +72,13 @@ Keywords = List[Tuple[str, float]]
 
 
 class KeywordBackendError(RuntimeError):
-    pass
+    """A method's library or model cannot be loaded: the image or the environment lacks it."""
+
+
+class KeywordExtractionError(RuntimeError):
+    """A method failed while it extracted: the documents it ran over get no keywords, and the call
+    or the run fails (atrium-project#84, D13). Until #84 a YAKE or KeyBERT failure gave an empty
+    list with a warning, which reads as "this document has no keywords"."""
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -244,8 +250,7 @@ def _yake_from_text(
     try:
         raw_kws = extractor.extract_keywords(text)
     except Exception as exc:
-        print(f"[Warning] YAKE failed on {source}: {exc}", file=sys.stderr)
-        return []
+        raise KeywordExtractionError(f"YAKE failed on {source}: {exc}") from exc
 
     inverted = [(kw, 1.0 / (score + 1e-10)) for kw, score in raw_kws]
     if inverted:
@@ -589,8 +594,9 @@ def _keybert_from_texts(
         return full_results
 
     except Exception as exc:
-        print(f"[Warning] KeyBERT extraction failed: {exc}", file=sys.stderr)
-        return [[] for _ in paths]
+        raise KeywordExtractionError(
+            f"KeyBERT failed on a batch of {len(texts)} text(s): {exc}"
+        ) from exc
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
