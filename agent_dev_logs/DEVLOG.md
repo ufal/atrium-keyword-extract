@@ -1546,3 +1546,18 @@ Documentation only; no code, test or configuration change.
 * **Tests:** the suite (`-m "not slow" --cov`, here without KeyBERT's models) 1044 passed, 8 skipped, coverage 70.50 %
   (floor 70); ruff check and format clean; `tools/docs_check.py` OK.
 * **Not pushed;** no release. Per-PR archives with their descriptions delivered.
+
+## 2026-12-01 (A2) — #14: v2.0.1-beta
+
+* Built on `a54ee34`, the re-pin commit that points the hub's reusables at `v1` = `8d0742d`
+  (atrium-project#98).
+* `CITATION.cff` 2.0.1-beta, `date-released` 2026-12-02 (the planned tag day); `para_config.txt` `v2.0.1-beta`;
+  `service/openapi.json` re-exported (`info.version` only).
+* `CONTRIBUTING.md`: the Unreleased row is now v2.0.1-beta, with the failed-extraction fix and this PR's
+  smaller changes added.
+* The vocabulary sidecars re-stamped (`vocab_build.py --from-flat --skos`): `tool_version` and
+  `generated_utc` only, and `--check` reports no drift. The release gate compares that stamp with
+  `para_config.txt`.
+* **Checks:** the suite (`-m "not slow" --cov`) 1044 passed, 8 skipped, coverage 70.50 % (floor 70); `check_version.py
+  --tag v2.0.1-beta --require-tag` OK; the hub's `workflow_lint.py` OK.
+* **Not pushed.**
