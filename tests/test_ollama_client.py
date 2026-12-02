@@ -250,3 +250,37 @@ def test_document_json_out_without_a_record_fails_instead_of_exiting_clean(
     assert excinfo.value.code == 1
     assert not out_path.exists()
     assert "was NOT written" in capsys.readouterr().err
+
+
+def test_a_document_reply_that_lost_an_item_writes_nothing_and_fails_the_run(
+    remote_client_env, monkeypatch
+):
+    """The mirror of the openrouter_client test: one item of the reply dropped by the repair fails
+    the document, and the run's paradata say failed (D13)."""
+    from tests.conftest import document_reply_with_a_dropped_item
+
+    env = remote_client_env
+    monkeypatch.setattr(ollama_client, "make_chat_fn", document_reply_with_a_dropped_item)
+    doc = env.root / f"{env.doc_id}.md"
+    doc.write_text("# Page 1\n\nVýzkum odhalil základy gotického kostela.\n", encoding="utf-8")
+
+    with pytest.raises(SystemExit) as excinfo:
+        ollama_client.main(
+            [
+                "--config",
+                str(env.config),
+                "--input",
+                str(doc),
+                "--output-dir",
+                str(env.output_dir),
+                "--model",
+                "qwen2.5:7b",
+                "--skip-pull-check",
+            ]
+        )
+    assert excinfo.value.code == 1
+    assert not (env.output_dir / f"{env.doc_id}_enriched.json").exists()
+    (paradata,) = (env.root / "paradata").glob("*.json")
+    record = json.loads(paradata.read_text(encoding="utf-8"))
+    assert record["action_status"] == "failed"
+    assert record["error"] == "1 of 1 document(s) failed"

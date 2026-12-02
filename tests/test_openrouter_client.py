@@ -586,3 +586,66 @@ def test_a_partly_failed_document_writes_nothing_and_fails_the_run(
     assert [entry["reason"] for entry in record["skipped_files_detail"]] == [
         "Inference failed; an incomplete document writes nothing."
     ]
+
+
+# ── a repaired document reply that lost an item; the paradata of a failed run (D13) ──────────
+
+
+def test_a_document_reply_that_lost_an_item_writes_nothing_and_fails_the_run(
+    remote_client_env, monkeypatch
+):
+    """The repair dropped one of the reply's two items: the document used to be written with the
+    other one (`[dropped]` on stdout, exit 0). It now fails, and the run's paradata say failed."""
+    from tests.conftest import document_reply_with_a_dropped_item
+
+    env = remote_client_env
+    monkeypatch.setattr(openrouter_client, "make_chat_fn", document_reply_with_a_dropped_item)
+    doc = env.root / f"{env.doc_id}.md"
+    doc.write_text("# Page 1\n\nVýzkum odhalil základy gotického kostela.\n", encoding="utf-8")
+
+    with pytest.raises(SystemExit) as excinfo:
+        openrouter_client.main(
+            [
+                "--config",
+                str(env.config),
+                "--input",
+                str(doc),
+                "--output-dir",
+                str(env.output_dir),
+                "--model",
+                "test/model",
+                "--api-key",
+                "test-key",
+            ]
+        )
+    assert excinfo.value.code == 1
+    assert not (env.output_dir / f"{env.doc_id}_enriched.json").exists()
+    (paradata,) = (env.root / "paradata").glob("*.json")
+    record = json.loads(paradata.read_text(encoding="utf-8"))
+    assert record["action_status"] == "failed"
+    assert record["error"] == "1 of 1 document(s) failed"
+    assert not record["outputs"]
+
+
+def test_no_verdict_for_document_json_out_says_failed_in_the_paradata(
+    remote_client_env, seeded_baseline, stub_llm, monkeypatch
+):
+    env = remote_client_env
+    stub_llm(openrouter_client)
+    _stub_line_level(monkeypatch, [], attempted=0, skipped_filter=3)
+
+    with pytest.raises(SystemExit) as excinfo:
+        _run_main(
+            env,
+            [
+                "--document-json",
+                str(seeded_baseline),
+                "--document-json-out",
+                str(env.root / "5_llm.json"),
+            ],
+        )
+    assert excinfo.value.code == 1
+    (paradata,) = (env.root / "paradata").glob("*.json")
+    record = json.loads(paradata.read_text(encoding="utf-8"))
+    assert record["action_status"] == "failed"
+    assert "--document-json-out" in record["error"]

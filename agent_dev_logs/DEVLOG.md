@@ -1561,3 +1561,28 @@ Documentation only; no code, test or configuration change.
 * **Checks:** the suite (`-m "not slow" --cov`) 1044 passed, 8 skipped, coverage 70.50 % (floor 70); `check_version.py
   --tag v2.0.1-beta --require-tag` OK; the hub's `workflow_lint.py` OK.
 * **Not pushed.**
+
+## 2026-12-02 — v2.0.1-beta, round 5: statistical by default, a failed step fails
+
+* **The 2.1.0 work folded into v2.0.1-beta** (decided 12-01): the D13 sweep's keyword-extract findings (8, 23, 24, 30,
+  31, 32, 33). Implemented by a delegated agent, reviewed here.
+* **8:** the default kind is `statistical` (form field and `/extract_keywords_text`); `kind=both` answers 501 when
+  the controlled kind is not ready (the `skipped` status is gone); `service/openapi.json` re-exported.
+* **23–33:** a repaired document-level reply that dropped items counts a `skipped_error` and fails the document; a
+  keyword table that cannot be written raises (`_write_rows`), and the document's tables of this run are removed;
+  `keywords.py`, `llm_run.py`, `openrouter_client.py` and `ollama_client.py` call `fail()` before `finalize()`;
+  `kw_inputs.from_conllu` decodes strictly (422); the file-path backends raise `KeywordExtractionError`;
+  `entity_pid_rows` raises `VocabularyUnavailable` when a configured vocabulary cannot be consulted (500), and
+  `vocab_manager.concept_index` raises on an unreadable flat file.
+* **Here:** `data_samples/README.md` (Licences), `data_samples/vocab/LICENSE` (CC0, also in the image), the record
+  sample `data_samples/RECORD/CTX000000003.document.json` (the hub's chain fixture after nlp-enrich) with its command,
+  README rows; the vocabulary runbook counts 32 files. **CI:** `-llm` off the release line (`build-targets` base and
+  api, the dispatch-only `llm-image.yml`, compose's `kw-llm` local with `pull_policy: build`); `max-skips: 7`;
+  `security.yml` lost its dead `release:` trigger.
+* **Open:** a vocabulary folder without its flat files still gives no pids, as documented; the `.txt` and `.csv`
+  readers still decode with `errors="replace"`.
+* **Checks:** the suite 1063 passed, 8 skipped, coverage 71.17 % (floor 70); ruff clean; the OpenAPI spec current and
+  compatible with v2.0.0-beta (built-in rules).
+* **Not pushed.**
+
+* `date-released` is 2026-12-03, the planned tag day (was 2026-12-02).

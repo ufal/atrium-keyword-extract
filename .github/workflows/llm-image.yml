@@ -1,0 +1,40 @@
+# atrium-keyword-extract — the research LLM image, checked on demand
+#
+# The `llm` target (the LLM batch, llm_run.py, GPU) is off the release line (atrium-project#67 R7): no pull request,
+# merge or tag builds or publishes it, and compose builds it locally (`kw-llm`). Dispatched from a branch, this
+# workflow checks that the target still builds: docker-tool.reusable.yml runs the tests and builds the image, and
+# pushes nothing, because it publishes only on a version tag, a release or a merge into `test`. Dispatched on a
+# tag, the job does not run, so it can never publish an `-llm` image.
+
+name: LLM Image (on demand)
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    permissions:
+      # The reusable's jobs ask for these (see docker.yml); a reusable workflow's permissions are capped
+      # by this block, so a smaller grant makes GitHub reject the file at parse time (#18). Nothing is
+      # pushed from a branch dispatch.
+      contents: read
+      packages: write
+      security-events: write
+    uses: ufal/atrium-project/.github/workflows/docker-tool.reusable.yml@8d0742d757ac89c21305bf1e401f19afff7134b3  # v1
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+    with:
+      image-name: ufal/atrium-keyword-extract
+      apt-packages: ""
+      pre-install-torch: ""
+      requirements: "requirements.txt requirements-test.txt"
+      hf-model-cache: false
+      build-targets: '["llm"]'
+      # A batch CLI, never probed as a server (see docker.yml).
+      probe-targets: '[]'
+      max-skips: 7

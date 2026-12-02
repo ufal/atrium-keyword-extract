@@ -238,6 +238,53 @@ def test_no_licence_is_written_into_the_record(tmp_path):
 
 
 # ──────────────────────────────────────────────────────────────────────────────
+# entities[].pid — a configured vocabulary that cannot be consulted fails the record (D13)
+# ──────────────────────────────────────────────────────────────────────────────
+
+ENTITY = {"page": "1", "line": 14, "surface": "gotického kostela", "lemma": "kostel"}
+
+
+def _seed_entities(tmp_path):
+    with DocumentRecord(DOC, "nlp-enrich", out_dir=str(tmp_path)) as up:
+        up.set_source(sha512="a" * 128, filename=f"{DOC}.pdf", media_type="application/pdf")
+        up.set_block("entities", [dict(ENTITY, type_onto="FAC")])
+    return tmp_path / f"{DOC}{FILE_SUFFIX}"
+
+
+def test_a_configured_vocabulary_whose_lookup_fails_raises(tmp_path, monkeypatch):
+    """It used to return no rows, with a NOTE once per process: the record went out without the
+    pids its vocabulary would give, and the run said completed."""
+    import vocab_manager
+
+    def broken(_label, **_kw):
+        raise KeyError("terms")
+
+    monkeypatch.setattr(vocab_manager, "resolve_pid", broken)
+    with pytest.raises(llm_client_shared.VocabularyUnavailable, match="cannot be consulted"):
+        llm_client_shared.entity_pid_rows([ENTITY], str(tmp_path))
+    # No vocabulary configured: no rows, as before.
+    assert llm_client_shared.entity_pid_rows([ENTITY]) == []
+
+
+def test_a_configured_vocabulary_that_cannot_be_imported_raises(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "vocab_manager", None)  # `import vocab_manager` fails
+    with pytest.raises(llm_client_shared.VocabularyUnavailable):
+        llm_client_shared.entity_pid_rows([ENTITY], str(tmp_path))
+    assert llm_client_shared.entity_pid_rows([ENTITY]) == []
+
+
+def test_an_unreadable_flat_vocabulary_fails_the_record_and_writes_nothing(tmp_path):
+    vocab_dir = tmp_path / "vocab"
+    vocab_dir.mkdir()
+    (vocab_dir / "amcr_flat.json").write_text('{"terms": [', encoding="utf-8")
+    baseline = _seed_entities(tmp_path)
+    before = baseline.read_bytes()
+    with pytest.raises(llm_client_shared.VocabularyUnavailable, match="amcr_flat.json"):
+        write_document_record(DOC, DOC_LEVEL, tmp_path, vocab_dir=str(vocab_dir))
+    assert baseline.read_bytes() == before, "no record is written without its pids"
+
+
+# ──────────────────────────────────────────────────────────────────────────────
 # Layer D — the schema gate on the write path (atrium-project#10, D4)
 # ──────────────────────────────────────────────────────────────────────────────
 #

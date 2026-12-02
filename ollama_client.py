@@ -558,6 +558,12 @@ def main(argv: Optional[List[str]] = None) -> None:
             f"    aborted documents: {total_aborted}\n"
             f"    files processed:   {len(input_files)}\n"
         )
+        # A run that exits 1 below says so in its paradata too, not completed (D13): a document
+        # failed, or there is no enrichment verdict to hand back as --document-json-out.
+        if failed_docs:
+            logger.fail(f"{len(failed_docs)} of {len(input_files)} document(s) failed")
+        elif doc_json_scratch_dir is not None and args.document_json_out and not document_records:
+            logger.fail("no enrichment verdict to write to --document-json-out")
         logger.finalize(input_total=len(input_files))
 
         if doc_json_scratch_dir is not None and args.document_json_out:

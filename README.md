@@ -67,11 +67,12 @@ Expected result (abridged):
 ```
 
 The service answers nothing until it has started: with KeyBERT, the default method, it first loads the embedding
-model, from the Hugging Face Hub the first time. `POST /extract_keywords` takes a record
-(`-F "document_json=@<doc>.document.json;type=application/json"`) and also returns per-page keywords and the record
-with its blocks. The controlled kind (`kind=controlled` or `both`) calls OpenRouter or a local Ollama, set by
-`LLM_BACKEND`. Without a backend it answers 501, or reports itself `skipped` under `kind=both`. Every option:
-[service/README.md](service/README.md). Releases before 2.0.0-beta are described by the README at their tag.
+model, from the Hugging Face Hub the first time. `POST /extract_keywords` takes a record (`-F
+"document_json=@<doc>.document.json;type=application/json"`) and also returns per-page keywords and the record with
+its blocks; [data_samples/](data_samples/README.md) has a record to try it on. The default kind is `statistical`. The
+controlled kind (`kind=controlled` or `both`) calls OpenRouter or a local Ollama, set by `LLM_BACKEND`. Without a
+backend, `kind=controlled` and `kind=both` answer 501. Every option: [service/README.md](service/README.md). Releases
+before 2.0.0-beta are described by the README at their tag.
 
 The batch command line, `keywords.py`, extracts the statistical keywords of a whole folder
 ([usage](docs/usage.md#extract-keywords-from-a-folder)).
@@ -126,6 +127,8 @@ ATRIUM](https://marketplace.sshopencloud.eu/tool-or-service/j9fqxo).
 |                                        | understand the two kinds and the vocabulary       | [docs/how-it-works.md](docs/how-it-works.md)                   |
 |                                        | read the batch CLI's outputs and scores           | [docs/reference/outputs.md](docs/reference/outputs.md)         |
 |                                        | see the licences of a run                         | [docs/reference/licences.md](docs/reference/licences.md)       |
+| judging the results                    | see what has been measured (nothing yet)          | [ATRIUM status](https://ufal.github.io/atrium-project/status/) |
+|                                        | see the samples and their licences                | [data_samples/README.md](data_samples/README.md)               |
 | running the service                    | deploy and operate it, read its errors and limits | [service/README.md](service/README.md)                         |
 |                                        | see the API contract                              | [service/openapi.json](service/openapi.json)                   |
 | curating the vocabulary and the prompt | build or review the vocabulary                    | [data_samples/vocab/RUNBOOK.md](data_samples/vocab/RUNBOOK.md) |
@@ -143,12 +146,12 @@ The documentation follows the ATRIUM
 The code is MIT ([LICENSE](LICENSE)). It uses [KeyBERT](https://github.com/MaartenGr/KeyBERT) with
 sentence-transformers (MIT, Apache-2.0), [YAKE](https://github.com/LIAAD/yake) (AGPL-3.0) and its own lemma-frequency
 method, named after ÚFAL's [KER](http://hdl.handle.net/11234/1-1650) (MIT). It uses the AMČR and TEATER vocabularies
-(CC0). The language model of the controlled kind is the deployment's choice, and every run records its id. The
-inventory is [para_config.txt](para_config.txt); what a run records is in
-[docs/reference/licences.md](docs/reference/licences.md). Each run lists the components it used, each with its own
-licence or terms. No licence of an output is computed: the rights in an output follow the source document (the hub's
-[Licences and paradata](https://ufal.github.io/atrium-project/ecosystem/licences/)). Cite with
-[CITATION.cff](CITATION.cff).
+(CC0); the invented samples are CC BY-NC 4.0 ([data_samples/README.md](data_samples/README.md#licences)). The language
+model of the controlled kind is the deployment's choice, and every run records its id. The inventory is
+[para_config.txt](para_config.txt); what a run records is in [docs/reference/licences.md](docs/reference/licences.md).
+Each run lists the components it used, each with its own licence or terms. No licence of an output is computed: the
+rights in an output follow the source document (the hub's [Licences and
+paradata](https://ufal.github.io/atrium-project/ecosystem/licences/)). Cite with [CITATION.cff](CITATION.cff).
 
 Developed by [ÚFAL](https://ufal.mff.cuni.cz/), Charles University. Funded by the European Union under Horizon Europe
 ([ATRIUM](https://atrium-research.eu/), GA 101132163), with the support of the LINDAT/CLARIAH-CZ (LM2023062) and AIS

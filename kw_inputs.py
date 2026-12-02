@@ -249,7 +249,12 @@ def from_txt(data: bytes, doc_id: str) -> Document:
 
 
 def from_conllu(data: bytes, doc_id: str) -> Document:
-    lines = data.decode("utf-8", errors="ignore").splitlines()
+    """A CoNLL-U file. One that is not UTF-8 raises ``ValueError`` (D13): its bad bytes used to be
+    dropped without a word, and the keywords came from what was left."""
+    try:
+        lines = data.decode("utf-8").splitlines()
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"The CoNLL-U file is not UTF-8: {exc}") from exc
     doc = Document(doc_id=doc_id, text=conllu_text(lines), lemmas=conllu_lemmas(lines))
     if not doc.text:
         raise NoText("The CoNLL-U file has no tokens.")

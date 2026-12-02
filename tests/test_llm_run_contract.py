@@ -98,3 +98,36 @@ def test_each_sampling_params_spelling_gets_its_own_class():
                 seen.add(kw.arg)
                 assert isinstance(kw.value, ast.Call) and kw.value.func.id == pairing[kw.arg]
     assert seen == set(pairing)
+
+
+def _logger_calls(fn: ast.FunctionDef, method: str) -> list:
+    return [
+        node
+        for node in ast.walk(fn)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == method
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "logger"
+    ]
+
+
+def test_a_run_that_exits_1_marks_its_paradata_failed_before_finalising():
+    """D13: llm_run.py exits 1 when a document failed, and its paradata said `completed`, because
+    `finalize()` wrote them before anything marked the run failed. `logger.fail()` must come first,
+    under the same condition as the exit."""
+    main = next(
+        node
+        for node in _tree("llm_run.py").body
+        if isinstance(node, ast.FunctionDef) and node.name == "main"
+    )
+    (finalize,) = _logger_calls(main, "finalize")
+    guarded = [
+        node
+        for node in ast.walk(main)
+        if isinstance(node, ast.If)
+        and "failed_docs" in ast.unparse(node.test)
+        and _logger_calls(node, "fail")
+    ]
+    assert guarded, "no `if failed_docs: logger.fail(...)` in llm_run.main"
+    assert all(node.lineno < finalize.lineno for node in guarded)

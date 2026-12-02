@@ -1141,6 +1141,37 @@ def test_run_document_level_repairs_and_reports_it_in_stats(tmp_path):
     assert results[0]["enrichment"]["extracted_keywords_en"] == ["fortress", "site", "Beroun"]
 
 
+def test_a_repair_that_drops_an_item_fails_the_document(tmp_path):
+    """D13: the items the repair recovered are not the reply's whole answer. The document used to be
+    written without the dropped item, with `[dropped]` on stdout and `dropped_items` never read."""
+    doc_path = tmp_path / "doc1.md"
+    doc_path.write_text("# doc1\n\n## Page 1\n\nSonda II.\n", encoding="utf-8")
+    item = {
+        "locator": "Sonda II",
+        "page": "1",
+        "extracted_keywords_cs": ["sonda"],
+        "extracted_keywords_en": ["trench"],
+        "confidence_score": 0.9,
+    }
+    reply = json.dumps(
+        {
+            "items": [
+                {**item, "teater_category": "sonda"},
+                {**item, "teater_category": "a category nobody listed"},
+            ]
+        }
+    )
+
+    results, stats = lcs.run_document_level(
+        doc_path, lambda _m: reply, "system prompt", lcs.build_document_schema(_TERMS)
+    )
+
+    assert stats["repaired"] == 1 and stats["dropped_items"] == 1
+    assert stats["skipped_error"] == 1
+    assert lcs.classify_outcome(results, stats) == lcs.OUTCOME_FAILED
+    assert not lcs.contributes_document_record(results, stats)
+
+
 def test_a_conforming_reply_does_not_go_through_the_repair_pass(tmp_path):
     """The fast path must stay untouched — `repaired` is absent when nothing was repaired."""
     doc_path = tmp_path / "clean.md"
