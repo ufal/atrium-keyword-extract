@@ -743,6 +743,9 @@ def main(config_path: str = "llm_config.txt", download: Optional[List[str]] = No
             f"    total output tokens:     {total_output_tokens:,}\n"
             f"    avg speed:               {_avg_in:.0f} in tok/s, {_avg_out:.0f} out tok/s"
         )
+        if failed_docs:
+            # The run exits 1 below: its paradata say failed, not completed (D13).
+            logger.fail(f"{len(failed_docs)} of {len(input_files)} document(s) failed")
         logger.finalize(input_total=len(input_files))  # CHANGED
         if failed_docs:
             sys.exit(1)

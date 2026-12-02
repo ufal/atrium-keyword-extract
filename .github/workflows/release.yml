@@ -30,7 +30,8 @@
 # purpose and nothing may be pushed or released.
 #
 # On the tag push this file alone runs: version-guard and image, then the release. The images
-# are ghcr.io/ufal/atrium-keyword-extract (batch), -api and -llm, tagged <version without the `v`>.
+# are ghcr.io/ufal/atrium-keyword-extract (batch) and -api, tagged <version without the `v`>; the research `llm`
+# target is built locally only (atrium-project#67 R7).
 
 name: Release
 
@@ -120,20 +121,24 @@ jobs:
       hf-model-cache: false
       # base  -> ghcr.io/ufal/atrium-keyword-extract       (batch CLI, keywords.py)
       # api   -> ghcr.io/ufal/atrium-keyword-extract-api   (python -m service.api, $PORT)
-      # llm   -> ghcr.io/ufal/atrium-keyword-extract-llm   (research: the LLM batch, GPU)
+      # The `llm` target (the research LLM batch, GPU) is not built here and never published: compose
+      # builds it locally (`kw-llm`), and llm-image.yml checks that it still builds, on dispatch.
       # Targets are passed through verbatim since the template fix — "base"
       # now genuinely builds the `AS base` stage, not the last one.
-      build-targets: '["base", "api", "llm"]'
+      build-targets: '["base", "api"]'
+      # The test job fails when more than 7 tests skip: the pull-request run's count on 2026-12-01
+      # (the reasons are in its summary). Lower it when a skip goes; never raise it to pass a run.
+      max-skips: 7
       # issue #55: only `api` is a runnable HTTP server, so only `api` gets the
       # container smoke (docker run -> wait for HEALTHCHECK healthy -> GET /health
       # and /ready -> docker stop and assert a clean exit inside the grace period).
-      # `base` and `llm` are batch CLIs — probing either would fail an image that is
+      # `base` is a batch CLI — probing it would fail an image that is
       # behaving exactly as intended.
       probe-targets: '["api"]'
       # atrium-project#72: `api` is this stage's production image, the one AMČR pins; its
       # first-party files are declared in .github/production-image.json and checked by
-      # workflow-lint. `base` (keywords.py) and `llm` are batch targets: published, never
-      # pinned; `llm` is replaced by the controlled kind of the service (atrium-keyword-extract#1).
+      # workflow-lint. `base` (keywords.py) is a batch target: published, never pinned. The LLM
+      # batch's job in the pipeline is done by the service's controlled kind (atrium-keyword-extract#1).
       release-gate: true
       simulate-probe-failure: ${{ github.event_name == 'workflow_dispatch' && inputs.simulate-probe-failure }}
 

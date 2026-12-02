@@ -154,6 +154,22 @@ def test_the_entities_the_vocabulary_knows_get_a_pid_and_no_other_field_changes(
     assert "pid" not in place  # Praha is not an archaeological term: no row of nulls
 
 
+def test_a_vocabulary_that_cannot_be_consulted_for_the_pids_fails_the_call(controlled, monkeypatch):
+    """D13: the record would go out without the entities[].pid links its vocabulary gives. It used
+    to answer 200 with the record and no pids, after a NOTE on stderr once per process."""
+    import vocab_manager
+
+    def broken(_label, **_kw):
+        raise ValueError("amcr_flat.json cannot be read")
+
+    monkeypatch.setattr(vocab_manager, "resolve_pid", broken)
+    response = _post(kind="controlled")
+    assert response.status_code == 500, response.text
+    assert "No record is written" in response.json()["detail"]
+    assert "amcr_flat.json cannot be read" in response.json()["detail"]
+    assert "document_json" not in response.json()
+
+
 def test_the_model_is_sent_the_configured_prompt_and_one_marked_line_in_its_context(controlled):
     _post(kind="controlled")
     system, user = controlled.chat.calls[0]

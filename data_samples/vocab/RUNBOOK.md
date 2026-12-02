@@ -24,7 +24,7 @@ Three tools, in dependency order:
 
 ### What is in this directory
 
-31 files, three kinds. Only the first kind is input; everything else is generated and is
+32 files, three kinds. Only the first kind is input; everything else is generated and is
 overwritten without warning by the command in its row.
 
 | Files                                                | Kind                                                                                                       | Written by                               |
@@ -37,7 +37,7 @@ overwritten without warning by the command in its row.
 | `union.skos.ttl`                                     | the SKOS view: every harvested concept as `skos:Concept`, under the SOURCES' own URIs (5.2 MB)             | `vocab_build.py --from-flat --skos`      |
 | the 9 review sheets (§2)                             | evidence for an open question                                                                              | `vocab_review.py --all`                  |
 | the 3 corpus sheets + `corpus_review.meta.json` (§3) | evidence from real report text                                                                             | `corpus_review.py --all`                 |
-| `6.*.decision-package.md`, `RUNBOOK.md`              | prose                                                                                                      | hand-written                             |
+| `6.*.decision-package.md`, `RUNBOOK.md`, `LICENSE`   | prose; `LICENSE` is the vocabularies' CC0                                                                  | hand-written                             |
 
 **`union_nested.json` is the one the pipeline reads** (`VOCAB_PATH` in `llm_config.txt`).
 The per-source `amcr_nested.json` / `teater_nested.json` are the same nesting applied to

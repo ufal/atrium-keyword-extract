@@ -233,7 +233,8 @@ def test_ker_reads_the_same_lemmas_on_both_sides(tmp_path):
 def test_ker_without_lemmas_fails_the_document_on_both_sides(tmp_path):
     """D13 (atrium-project#84): an empty keywords block would read as "no keywords". The call is
     refused; the batch run writes no row and no record for the document, records it as skipped with
-    the same message, and exits 1. Its paradata stay `completed` for the documents it did write."""
+    the same message, and exits 1. Its paradata say `failed`: they said `completed` until the D13
+    fixes."""
     out = _cli(tmp_path, "legacy")
     assert _cli.code == 1
     summary = {r["document_id"]: r for r in _read(out / "summary.csv")}
@@ -241,7 +242,8 @@ def test_ker_without_lemmas_fails_the_document_on_both_sides(tmp_path):
     assert not (out / "records" / "CTX6.document.json").exists()
     (written,) = list((out / "paradata").glob("*.json"))
     record = json.loads(written.read_text(encoding="utf-8"))
-    assert record["action_status"] == "completed"
+    assert record["action_status"] == "failed"
+    assert record["error"] == "3 of 5 document(s) failed"
     reasons = {Path(s["file"]).name: s["reason"] for s in record["skipped_files_detail"]}
     assert reasons["CTX6.txt"] == keywords.KER_NEEDS_LEMMAS
     response = client.post(

@@ -200,18 +200,29 @@ def no_backend(monkeypatch):
     monkeypatch.setattr(api, "_controlled", dict(_NO_BACKEND))
 
 
-def test_both_kinds_without_a_backend_runs_the_statistical_one_and_says_why_not_the_other(
-    no_backend,
-):
-    body = client.post(
-        "/extract_keywords_text", json={"text": TEXT, "method": "yake", "kind": "both"}
-    ).json()
-    assert [(k["kind"], k["status"]) for k in body["kinds"]] == [
-        ("statistical", "ok"),
-        ("controlled", "skipped"),
-    ]
-    assert "OPENROUTER_API_KEY is not set" in body["kinds"][1]["detail"]
-    assert "enrichment" not in body and "controlled" not in body
+@pytest.mark.parametrize("endpoint", ["/extract_keywords_text", "/extract_keywords"])
+def test_both_kinds_without_a_backend_is_501_and_writes_nothing(no_backend, endpoint):
+    """D13: `both` asks for the controlled kind too. It used to answer 200 with the statistical
+    keywords, the controlled kind `skipped`, and the record written with the `keywords` block alone."""
+    if endpoint == "/extract_keywords":
+        r = _post_record(_record(), kind="both", method="yake")
+    else:
+        r = client.post(endpoint, json={"text": TEXT, "method": "yake", "kind": "both"})
+    assert r.status_code == 501 and r.json()["status"] == 501
+    assert "OPENROUTER_API_KEY is not set" in r.json()["detail"]
+    assert "document_json" not in r.json() and "keywords" not in r.json()
+
+
+def test_the_default_kind_is_statistical(controlled):
+    """AMČR stores the statistical keywords (KeyBERT): a call that names no kind gets those alone,
+    even where the controlled kind is ready. The default used to be `both`."""
+    body = client.post("/extract_keywords_text", json={"text": TEXT, "method": "yake"}).json()
+    assert body["kind"] == "statistical"
+    assert [k["kind"] for k in body["kinds"]] == ["statistical"]
+    assert "controlled" not in body and not controlled.chat.calls
+    record = _post_record(_record(), method="yake").json()
+    assert record["kind"] == "statistical" and "enrichment" not in record["document_json"]
+    assert not controlled.chat.calls
 
 
 def test_the_controlled_kind_alone_without_a_backend_is_501_naming_what_is_missing(no_backend):

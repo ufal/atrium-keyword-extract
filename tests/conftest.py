@@ -300,6 +300,30 @@ def seeded_baseline(remote_client_env):
     return env.baseline
 
 
+def document_reply_with_a_dropped_item(*_args, **_kwargs):
+    """A ``make_chat_fn`` stand-in whose chat function answers a whole document with two items, one
+    under a category the vocabulary does not hold: the repair recovers one and drops the other."""
+    import json
+
+    item = {
+        "locator": "gotického kostela",
+        "page": "1",
+        "extracted_keywords_cs": ["kostel"],
+        "extracted_keywords_en": ["church"],
+        "confidence_score": 0.9,
+    }
+    reply = json.dumps(
+        {
+            "items": [
+                {**item, "teater_category": "kostel"},
+                {**item, "teater_category": "a category nobody listed"},
+            ]
+        },
+        ensure_ascii=False,
+    )
+    return lambda _messages: reply
+
+
 @pytest.fixture
 def stub_llm(monkeypatch):
     """Make a client module's inference offline. Call it with the module under test.
