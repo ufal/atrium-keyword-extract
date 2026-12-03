@@ -65,6 +65,43 @@ def test_a_conllu_upload_that_is_not_utf8_is_refused():
     assert "not UTF-8" in r.json()["detail"]
 
 
+# A text file and a line table were read with ``errors="replace"``: their bad bytes became U+FFFD,
+# and the keywords came from what was left. They now fail as a CoNLL-U file does.
+TEXT_NOT_UTF8 = "Archeologický výzkum odkryl zahloubený objekt.".encode("cp1250")
+CSV_NOT_UTF8 = "page_num,line_num,text\n1,1,Archeologický výzkum odkryl objekt.\n".encode("cp1250")
+
+
+@pytest.mark.parametrize(
+    "name, data, what",
+    [("plain.txt", TEXT_NOT_UTF8, "text file"), ("lines.csv", CSV_NOT_UTF8, "CSV file")],
+)
+def test_a_text_or_csv_file_that_is_not_utf8_cannot_be_read(name, data, what):
+    with pytest.raises(ValueError, match=f"The {what} is not UTF-8"):
+        kw_inputs.read_document(name, data)
+
+
+def test_a_text_file_with_a_byte_order_mark_still_reads():
+    data = "﻿Archeologický výzkum odkryl objekt.".encode("utf-8")
+    doc = kw_inputs.read_document("plain.txt", data)
+    assert doc.text == "Archeologický výzkum odkryl objekt."
+
+
+@pytest.mark.parametrize("name, data", [("plain.txt", TEXT_NOT_UTF8), ("lines.csv", CSV_NOT_UTF8)])
+def test_a_text_or_csv_upload_that_is_not_utf8_is_refused(name, data):
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from service import api
+
+    r = TestClient(api.app).post(
+        "/extract_keywords",
+        files={"file": (name, data, "text/plain")},
+        data={"kind": "statistical", "method": "yake"},
+    )
+    assert r.status_code == 422, r.text
+    assert "not UTF-8" in r.json()["detail"]
+
+
 # ── writing ────────────────────────────────────────────────────────────────────────────────────
 
 
@@ -162,6 +199,25 @@ def test_a_run_over_an_unreadable_conllu_file_fails(monkeypatch, tmp_path):
     assert skipped["file"] == "CTX000000001.conllu" and "not UTF-8" in skipped["reason"]
     assert not (out / "per_doc" / "CTX000000001_keywords.csv").exists()
     assert (out / "per_doc" / "CTX000000002_keywords.csv").is_file()
+
+
+def test_a_run_over_a_text_file_that_is_not_utf8_fails(monkeypatch, tmp_path):
+    pytest.importorskip("yake")
+    folder = tmp_path / "in"
+    folder.mkdir()
+    (folder / "bad.txt").write_bytes(TEXT_NOT_UTF8)
+    (folder / "good.txt").write_text(
+        "Archeologický výzkum odkryl zahloubený objekt. Keramika z objektu pochází z doby bronzové.",
+        encoding="utf-8",
+    )
+    out = tmp_path / "out"
+    assert _run(monkeypatch, folder, out, "-m", "yake") == 1
+    record = _paradata(out)
+    assert record["action_status"] == "failed"
+    (skipped,) = record["skipped_files_detail"]
+    assert skipped["file"] == "bad.txt" and "not UTF-8" in skipped["reason"]
+    assert not (out / "per_doc" / "bad_keywords.csv").exists()
+    assert (out / "per_doc" / "good_keywords.csv").is_file()
 
 
 def test_a_run_that_raises_says_failed_in_its_paradata(monkeypatch, tmp_path):
