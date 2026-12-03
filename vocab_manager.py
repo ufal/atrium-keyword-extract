@@ -15,7 +15,6 @@ Handles:
 
 import json
 import re
-import sys
 import time
 import unicodedata
 import urllib.parse
@@ -208,7 +207,9 @@ def concept_index(vocab_dir: str = "data_samples/vocab") -> Dict[str, Dict[str, 
     path. See the note at the top of ``vocab_sources.py``.
 
     Cached per directory. A missing directory yields ``{}`` rather than raising: an
-    enrichment run without the flat artifacts should lose the URIs, not fail.
+    enrichment run without the flat artifacts should lose the URIs, not fail. A flat file that
+    is there but cannot be read raises ``ValueError`` (D13); it used to be passed over with a
+    note, and the lookup ran on what was left.
     """
     key = str(vocab_dir)
     if key in _CONCEPT_INDEX_CACHE:
@@ -222,8 +223,9 @@ def concept_index(vocab_dir: str = "data_samples/vocab") -> Dict[str, Dict[str, 
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
-            print(f"NOTE [vocab_manager] {path}: {exc}", file=sys.stderr)
-            continue
+            # Named by the file's name: the message can reach a run's paradata.
+            reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else exc
+            raise ValueError(f"{filename} cannot be read: {reason}") from exc
         for term in payload.get("terms", []):
             label = _norm(term.get("cs"))
             if not label or label in index:

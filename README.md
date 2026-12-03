@@ -91,7 +91,7 @@ to `8000` (`ATRIUM_KW_PORT`). For the controlled kind, set `LLM_BACKEND` and its
 ## Client usage 🪶
 
 ```bash
-python3 scripts/atrium_keywords.py record.document.json               # both kinds, per document and page
+python3 scripts/atrium_keywords.py record.document.json               # statistical, per document and page
 python3 scripts/atrium_keywords.py notes.txt --method yake             # a plain text, YAKE
 python3 scripts/atrium_keywords.py record.document.json --out-dir out/  # + the record with its keywords
 python3 scripts/atrium_keywords.py record.document.json --format json  # the whole answer

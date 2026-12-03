@@ -14,7 +14,7 @@ What `keywords.py` writes, and how to read each method's score. The service's re
 * **Output 4** (`--document-json-out-dir`): each document's record with its `keywords` block (`document`, `pages`;
   each keyword with its `score`, `method` and `rank`), as `POST /extract_keywords` returns it. The record (schema 2.0)
   carries no run data.
-* **Paradata:** `<run_id>_keyword-extract.json` in `--paradata-dir` (named `nlp-enrich` before v1.5.0-beta). Schema
+* **Paradata:** `<run_id>-<8 hex>_keyword-extract.json` in `--paradata-dir` (named `nlp-enrich` before v1.5.0-beta). Schema
   3.0: each record read is an input and each record written an output (`atrium/document-json`, by SHA-512), with the
   blocks and fields written. Its `config` holds the command line's settings only; the documents read and outputs 1-3
   written are `inputs`/`outputs` entries by file name and SHA-512, `stored: false` (atrium-project#84 decision 1).

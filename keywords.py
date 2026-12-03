@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import argparse
 import configparser
+import contextlib
 import csv
 import multiprocessing
 import os
@@ -64,7 +65,7 @@ from api_util.teitok_read import (  # noqa: E402
     read_teitok_text,
     read_teitok_tokens,
 )
-from atrium_paradata import ParadataLogger  # noqa: E402
+from atrium_paradata import FAILED, ParadataLogger  # noqa: E402
 
 # ── type alias ────────────────────────────────────────────────────────────────
 # A keyword list is a sequence of (phrase, score) pairs sorted best-first.
@@ -72,7 +73,13 @@ Keywords = List[Tuple[str, float]]
 
 
 class KeywordBackendError(RuntimeError):
-    pass
+    """A method's library or model cannot be loaded: the image or the environment lacks it."""
+
+
+class KeywordExtractionError(RuntimeError):
+    """A method failed while it extracted: the documents it ran over get no keywords, and the call
+    or the run fails (atrium-project#84, D13). Until #84 a YAKE or KeyBERT failure gave an empty
+    list with a warning, which reads as "this document has no keywords"."""
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -124,14 +131,20 @@ if _config_file.exists():
 # ═══════════════════════════════════════════════════════════════════════════════
 
 
+def _read_conllu_lines(file_path: str) -> List[str]:
+    """A CoNLL-U file's lines. A file that cannot be read, or is not UTF-8, raises
+    :class:`KeywordExtractionError` (D13): it used to be read with its bad bytes dropped, or as an
+    empty text, which gives no keywords or wrong ones."""
+    try:
+        with open(file_path, "r", encoding="utf-8") as fh:
+            return fh.readlines()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise KeywordExtractionError(f"Could not read the CoNLL-U file {file_path}: {exc}") from exc
+
+
 def _extract_surface_text_conllu(file_path: str) -> str:
     """Reconstruct a plain-text string from a CoNLL-U file (``kw_inputs.conllu_text``)."""
-    try:
-        with open(file_path, "r", encoding="utf-8", errors="ignore") as fh:
-            return kw_inputs.conllu_text(fh)
-    except Exception as exc:
-        print(f"[Warning] Could not read surface text from {file_path}: {exc}", file=sys.stderr)
-        return ""
+    return kw_inputs.conllu_text(_read_conllu_lines(file_path))
 
 
 def _extract_surface_text(file_path: str) -> str:
@@ -144,12 +157,7 @@ def _extract_surface_text(file_path: str) -> str:
 def _extract_lemmas_conllu(file_path: str) -> list[str]:
     """Extract content-word lemmas from a CoNLL-U file for frequency counting
     (``kw_inputs.conllu_lemmas``)."""
-    try:
-        with open(file_path, "r", encoding="utf-8", errors="ignore") as fh:
-            return kw_inputs.conllu_lemmas(fh)
-    except Exception as exc:
-        print(f"[Warning] Could not read CoNLL-U file {file_path}: {exc}", file=sys.stderr)
-        return []
+    return kw_inputs.conllu_lemmas(_read_conllu_lines(file_path))
 
 
 def _extract_lemmas(file_path: str) -> list[str]:
@@ -244,8 +252,7 @@ def _yake_from_text(
     try:
         raw_kws = extractor.extract_keywords(text)
     except Exception as exc:
-        print(f"[Warning] YAKE failed on {source}: {exc}", file=sys.stderr)
-        return []
+        raise KeywordExtractionError(f"YAKE failed on {source}: {exc}") from exc
 
     inverted = [(kw, 1.0 / (score + 1e-10)) for kw, score in raw_kws]
     if inverted:
@@ -589,8 +596,9 @@ def _keybert_from_texts(
         return full_results
 
     except Exception as exc:
-        print(f"[Warning] KeyBERT extraction failed: {exc}", file=sys.stderr)
-        return [[] for _ in paths]
+        raise KeywordExtractionError(
+            f"KeyBERT failed on a batch of {len(texts)} text(s): {exc}"
+        ) from exc
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -719,13 +727,12 @@ def _read_input(path: str) -> "kw_inputs.Document":
 
 
 def _write_rows(out_csv: Path, header: List[str], rows: list) -> None:
-    try:
-        with open(out_csv, "w", encoding="utf-8", newline="") as fh:
-            writer = csv.writer(fh)
-            writer.writerow(header)
-            writer.writerows(rows)
-    except Exception as exc:
-        print(f"[Warning] Could not write {out_csv}: {exc}", file=sys.stderr)
+    """Write one keywords table. One that cannot be written raises ``OSError``: the document fails
+    (D13). It used to print a warning, and the document counted as processed without its table."""
+    with open(out_csv, "w", encoding="utf-8", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(header)
+        writer.writerows(rows)
 
 
 def _process_document_task(task: tuple) -> Tuple[List[dict], dict, List[Tuple[str, str]]]:
@@ -799,16 +806,33 @@ def _process_document_task(task: tuple) -> Tuple[List[dict], dict, List[Tuple[st
             (page["page"], found)
             for page, found in zip(doc.pages, results[start + 1 : end], strict=False)
         ]
+        tables = []
         if keywords and indiv_out_dir:
-            _write_rows(
-                Path(indiv_out_dir) / f"{doc.doc_id}_keywords.csv", ["keyword", "score"], keywords
+            tables.append(
+                (Path(indiv_out_dir) / f"{doc.doc_id}_keywords.csv", ["keyword", "score"], keywords)
             )
         if pages and per_page_dir:
-            _write_rows(
-                Path(per_page_dir) / f"{doc.doc_id}_keywords.csv",
-                ["page", "keyword", "score"],
-                [(page, phrase, score) for page, found in pages for phrase, score in found],
+            tables.append(
+                (
+                    Path(per_page_dir) / f"{doc.doc_id}_keywords.csv",
+                    ["page", "keyword", "score"],
+                    [(page, phrase, score) for page, found in pages for phrase, score in found],
+                )
             )
+        written: List[Path] = []
+        try:
+            for out_csv, header, rows in tables:
+                written.append(out_csv)
+                _write_rows(out_csv, header, rows)
+        except OSError as exc:
+            # A table that cannot be written fails the document, and none of its tables is kept:
+            # nothing partial (D13). The reason names the table by its file name, not its path.
+            for table in written:
+                if table.is_file():
+                    with contextlib.suppress(OSError):
+                        table.unlink()
+            failed.append((path, f"could not write {written[-1].name}: {exc.strerror or exc}"))
+            continue
         output.append(
             {"path": str(path), "doc_id": doc.doc_id, "keywords": keywords, "pages": pages}
         )
@@ -1197,10 +1221,16 @@ def main(argv: Optional[List[str]] = None) -> int:
                     else:
                         _logger.log_skip(str(batch_paths), str(exc))
                         failures.append(str(batch_paths))
+    except BaseException as exc:
+        _logger.fail(f"{type(exc).__name__}: {exc}")
+        raise
     finally:
         if Path(args.output_file).is_file():
             _logger.add_output_files(args.output_file)
         _note_keybert_limits(_logger, limit_counts)
+        if failures and _logger.action_status != FAILED:
+            # The run exits 1 below: its paradata say failed, not completed (D13).
+            _logger.fail(f"{len(failures)} of {len(all_files)} document(s) failed")
         _logger.finalize(input_total=len(all_files))
 
     print("--- Sorting master results … ---")

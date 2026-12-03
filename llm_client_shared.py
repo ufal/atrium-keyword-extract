@@ -1199,12 +1199,28 @@ def enrichment_block(
 _pid_lookup_warned = False
 
 
+class VocabularyUnavailable(RuntimeError):
+    """The configured vocabulary cannot be consulted for ``entities[].pid``: the record is not
+    written without the links it should carry (D13)."""
+
+
 def _note_pid(message: str) -> None:
     """Advisory stderr note about pid resolution, at most once per process."""
     global _pid_lookup_warned
     if not _pid_lookup_warned:
         print(f"[document] NOTE - entities[].pid: {message}", file=sys.stderr)
         _pid_lookup_warned = True
+
+
+def _pid_unresolved(vocab_dir: Optional[str], exc: BaseException) -> List[Dict[str, Any]]:
+    """No pid can be resolved. With a vocabulary configured (``vocab_dir``) that fails the
+    record; without one, a note and no rows."""
+    if vocab_dir is not None:
+        raise VocabularyUnavailable(
+            f"entities[].pid: the configured vocabulary cannot be consulted ({exc})"
+        ) from exc
+    _note_pid(f"not resolved ({exc})")
+    return []
 
 
 def entity_pid_rows(
@@ -1241,18 +1257,19 @@ def entity_pid_rows(
     the run's paradata name ``entities`` as written (``DocumentRecord.written()``) on every
     re-run for no content at all. Returning ``[]`` means the caller never merges.
 
-    Degrades to ``[]``, never raises. The flat artifacts (``amcr_flat.json``,
-    ``teater_flat.json``) are legitimately absent in a slim image or in a checkout that has
-    not run ``vocab_build.py``, and ``vocab_manager`` imports ``requests`` at module scope,
-    which is why the import is deferred to here rather than taken at module import. A run
-    without the vocabulary should lose the URIs, not the record.
+    A vocabulary that cannot be consulted (``vocab_manager`` cannot be imported, or the lookup
+    raises) raises :class:`VocabularyUnavailable` when ``vocab_dir`` names one: the caller
+    configured it, so a record without the pids it would give is incomplete (D13). It used to
+    degrade to ``[]`` with a one-time note, as it still does with no ``vocab_dir``.
+    ``vocab_manager`` imports ``requests`` at module scope, which is why the import is deferred
+    to here rather than taken at module import. A directory without the flat artifacts
+    (``amcr_flat.json``, ``teater_flat.json``) still resolves nothing, and raises nothing.
     """
     try:
         from atrium_document import BLOCK_KEY_FIELDS
         from vocab_manager import resolve_pid
     except ImportError as exc:
-        _note_pid(f"not resolved ({exc})")
-        return []
+        return _pid_unresolved(vocab_dir, exc)
 
     keys = BLOCK_KEY_FIELDS.get("entities") or []
     # resolve_pid carries the repo-wide default directory; passing vocab_dir=None through
@@ -1293,9 +1310,8 @@ def entity_pid_rows(
                     conflicting.add(ident)
                 continue
             resolved[ident] = (row, pid)
-    except Exception as exc:  # noqa: BLE001 — an odd vocabulary must not cost us the record
-        _note_pid(f"not resolved ({exc})")
-        return []
+    except Exception as exc:  # noqa: BLE001 — failing with a configured vocabulary, else a note
+        return _pid_unresolved(vocab_dir, exc)
 
     if conflicting:
         _note_pid(
@@ -1428,7 +1444,8 @@ def write_document_record(
     never set wholesale, and only for entities the controlled vocabulary can actually identify
     — see ``entity_pid_rows()``. ``vocab_dir`` is where the flat vocabulary artifacts live;
     ``None`` uses ``vocab_manager``'s own default, and a directory without them simply yields
-    no pids.
+    no pids. A ``vocab_dir`` that cannot be consulted raises :class:`VocabularyUnavailable`,
+    and no record is written.
 
     Record schema 2.0 (atrium-project#84): the record holds content only — no run ids, no
     ``derived_from``, no ``regenerable`` recipe, no licence. What the run read and wrote is its
@@ -1767,7 +1784,9 @@ def run_document_level(
     returning no records with ``aborted`` set: a reply cut at the token cap
     (:class:`ReplyTruncated`) and a call whose retries ran out (``RuntimeError``) then
     reach the caller, which answers 422 or 502 rather than 200 with empty results. A
-    reply that does not validate is still repaired, as before.
+    reply that does not validate is still repaired, as before; but an item the repair has to
+    drop is content the reply lost, so it counts as an error (``skipped_error``) and the
+    document fails, its recovered items included (D13).
     """
     file_id = Path(input_path).stem
     stats: Dict[str, int] = {
@@ -1810,6 +1829,10 @@ def run_document_level(
             )
             stats["repaired"] = 1
             stats["dropped_items"] = len(dropped)
+            if dropped:
+                # The repair printed each dropped item. The items recovered beside them are not
+                # the reply's whole answer, so classify_outcome() fails the document (D13).
+                stats["skipped_error"] += 1
     except Exception as exc:
         if strict and isinstance(exc, RuntimeError):
             raise

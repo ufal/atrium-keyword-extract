@@ -234,9 +234,20 @@ def from_text(text: str, doc_id: str = "text") -> Document:
     return doc
 
 
+def _utf8(data: bytes, what: str) -> str:
+    """*data* as UTF-8 text, a leading byte-order mark dropped. Bytes that are not UTF-8 raise
+    ``ValueError`` (D13), as for a CoNLL-U file: they used to become U+FFFD, and the keywords came
+    from what was left."""
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"The {what} is not UTF-8: {exc}") from exc
+
+
 def from_txt(data: bytes, doc_id: str) -> Document:
-    """A ``.txt`` file: its text, and its pages when a form feed separates them."""
-    text = data.decode("utf-8-sig", errors="replace")
+    """A ``.txt`` file: its text, and its pages when a form feed separates them. One that is not
+    UTF-8 raises ``ValueError``."""
+    text = _utf8(data, "text file")
     doc = from_text(text.replace("\f", "\n"), doc_id)
     parts = [part.strip() for part in text.split("\f")]
     if len([p for p in parts if p]) > 1:
@@ -249,7 +260,12 @@ def from_txt(data: bytes, doc_id: str) -> Document:
 
 
 def from_conllu(data: bytes, doc_id: str) -> Document:
-    lines = data.decode("utf-8", errors="ignore").splitlines()
+    """A CoNLL-U file. One that is not UTF-8 raises ``ValueError`` (D13): its bad bytes used to be
+    dropped without a word, and the keywords came from what was left."""
+    try:
+        lines = data.decode("utf-8").splitlines()
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"The CoNLL-U file is not UTF-8: {exc}") from exc
     doc = Document(doc_id=doc_id, text=conllu_text(lines), lemmas=conllu_lemmas(lines))
     if not doc.text:
         raise NoText("The CoNLL-U file has no tokens.")
@@ -292,8 +308,9 @@ def from_teitok(path: Path, doc_id: str) -> Document:
 
 
 def from_csv(data: bytes, doc_id: str) -> Document:
-    """A line table: ``text`` per page, the lines the quality stage did not trust left out."""
-    reader = csv.DictReader(io.StringIO(data.decode("utf-8-sig", errors="replace")))
+    """A line table: ``text`` per page, the lines the quality stage did not trust left out. One that
+    is not UTF-8 raises ``ValueError``."""
+    reader = csv.DictReader(io.StringIO(_utf8(data, "CSV file")))
     if "text" not in [str(n or "").strip() for n in (reader.fieldnames or [])]:
         raise ValueError("A CSV input needs a 'text' column.")
     rows = [{str(k).strip(): v for k, v in raw.items() if k is not None} for raw in reader]

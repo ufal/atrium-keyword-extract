@@ -22,8 +22,9 @@ the only thing the agent calls directly.
 - **The two kinds need different things.** The statistical kind needs nothing beyond the server. The controlled
   kind needs an LLM backend (`LLM_BACKEND=openrouter` with `OPENROUTER_API_KEY` and `OPENROUTER_MODEL`, or
   `LLM_BACKEND=ollama` with `OLLAMA_HOST` and `OLLAMA_MODEL`), and the AMČR/TEATER vocabulary
-  (`data_samples/vocab/`, on this branch and in the image). Without a backend, `--kind both` returns the
-  statistical keywords and reports the controlled kind as `skipped`; `--info` says why (`controlled.detail`).
+  (`data_samples/vocab/`, on this branch and in the image). Without `--kind`, the server's default,
+  `statistical`, runs. Without a backend, `--kind controlled` and `--kind both` are answered 501 and nothing is
+  returned; `--info` says why (`controlled.detail`).
 - **First launch**: the KeyBERT model (`paraphrase-multilingual-MiniLM-L12-v2`, about 500 MB) is downloaded into
   the Hugging Face cache. Warmup takes minutes, not seconds; do **not** treat a slow first start as failure.
   YAKE needs no model.
@@ -114,8 +115,8 @@ python3 scripts/atrium_keywords.py --info
    service itself (every language-model call failed) is not retried; read the hint, check `GET /health?deep=true`
    and the server log, and do not loop.
 6. **Busy (429):** wait for `Retry-After` and send again; do not start parallel requests against one server.
-7. **501 on `--kind controlled`:** the server has no working LLM backend. Say so, and offer the statistical
-   keywords (`--kind statistical`) instead.
+7. **501 on `--kind controlled` or `--kind both`:** the server has no working LLM backend. Say so, and offer the
+   statistical keywords (the default) instead.
 8. **Size:** inputs over 10 MB or 200,000 words are refused. Split by page or section, and tell the user you did.
 9. Do not bypass the API by importing the keyword code directly. Every call returns its provenance as `paradata`,
    a Process Run Crate `CreateAction`.

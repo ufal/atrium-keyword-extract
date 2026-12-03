@@ -6,10 +6,10 @@ This service is the keyword step of the AMČR pipeline, after nlp-enrich. The do
 run's **paradata** (a Process Run Crate `CreateAction`). The service version is read from `para_config.txt`
 (`[tool] version`).
 
-| Kind          | What it is                                                                                                                                                                                       | Needs                                                                                          |
-|---------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------|
-| `statistical` | the keywords of the document and of each page, every one with its method, score and rank: KeyBERT (the default), YAKE, or the legacy KER method — the methods of this repository's `keywords.py` | nothing                                                                                        |
-| `controlled`  | per line, the AMČR/TEATER vocabulary term that describes it and the keywords found in it, chosen by a language model, with entity links to AMČR and AAT                                          | an LLM backend (`LLM_BACKEND`); without one, asked for alone → 501, with `kind=both` `skipped` |
+| Kind                          | What it is                                                                                                                                                                                       | Needs                                                                                |
+|-------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------|
+| `statistical` *(the default)* | the keywords of the document and of each page, every one with its method, score and rank: KeyBERT (the default), YAKE, or the legacy KER method — the methods of this repository's `keywords.py` | nothing                                                                              |
+| `controlled`                  | per line, the AMČR/TEATER vocabulary term that describes it and the keywords found in it, chosen by a language model, with entity links to AMČR and AAT                                          | an LLM backend (`LLM_BACKEND`); without one, `kind=controlled` and `kind=both` → 501 |
 
 The response's `document_json` is the record sent, with keyword-extract's blocks written and every other block as it
 came. The `keywords` block is written when the statistical kind ran: the same document and page lists as the
@@ -73,11 +73,11 @@ curl -s -X POST localhost:8000/extract_keywords \
 
 ## Models and caches
 
-| What                                 | From where                                         | Revision                      | Into                                          | Without egress                                                                                                                  |
-|--------------------------------------|----------------------------------------------------|-------------------------------|-----------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------|
-| KeyBERT embedding model              | huggingface.co, `KEYBERT_MODEL` in `kw_config.txt` | not pinned (the model's head) | `HF_HOME` (`/cache/huggingface` in the image) | fill the volume once where there is egress; otherwise `keybert` answers 500 and `yake` still works                              |
-| The vocabulary (AMČR, TEATER)        | in the image (`data_samples/vocab/`)               | this release                  | —                                             | nothing needed                                                                                                                  |
-| The controlled kind's language model | the deployment's OpenRouter model or Ollama server | the provider's                | —                                             | `kind=controlled` alone answers 501 (no backend) or 502 (every call failed); `kind=both` still returns the statistical keywords |
+| What                                 | From where                                         | Revision                      | Into                                          | Without egress                                                                                                   |
+|--------------------------------------|----------------------------------------------------|-------------------------------|-----------------------------------------------|------------------------------------------------------------------------------------------------------------------|
+| KeyBERT embedding model              | huggingface.co, `KEYBERT_MODEL` in `kw_config.txt` | not pinned (the model's head) | `HF_HOME` (`/cache/huggingface` in the image) | fill the volume once where there is egress; otherwise `keybert` answers 500 and `yake` still works               |
+| The vocabulary (AMČR, TEATER)        | in the image (`data_samples/vocab/`)               | this release                  | —                                             | nothing needed                                                                                                   |
+| The controlled kind's language model | the deployment's OpenRouter model or Ollama server | the provider's                | —                                             | `kind=controlled` and `kind=both` answer 501 (no backend) or 502 (a call failed); `kind=statistical` still works |
 
 ## Endpoints
 
@@ -91,15 +91,15 @@ curl -s -X POST localhost:8000/extract_keywords \
 
 ### `POST /extract_keywords` (multipart form)
 
-| Field           | Default    | Notes                                                                                                                                                                                                                                                                                                                    |
-|-----------------|------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `document_json` | *optional* | the ATRIUM document record. Its `lines[].text` are read per page (lines with `categ` `Trash` or `Empty` are left out); `content.text` when there are no lines. Not openable → 422 `invalid_record`. Send it, `file`, or both                                                                                             |
-| `file`          | *optional* | the text as a file, read as `keywords.py` reads it (`kw_inputs.py`): nlp-enrich's CoNLL-U (no pages), a TEITOK file (pages by `<pb/>`), a line table `.csv` (`text`, `page_num`, `categ`), or `.txt` (a form feed starts a page); another kind → 415. With `document_json`, the keywords of the file go into that record |
-| `kind`          | `both`     | `statistical`, `controlled` or `both`. `controlled` needs the LLM backend (`/info` `controlled.ready`); with `both`, a controlled kind that cannot run is reported in `kinds` and the statistical keywords still come back                                                                                               |
-| `method`        | server's   | `keybert` \| `yake` \| `legacy`; absent → the server's default: `kw_config.txt` `METHOD` (`keybert`), or `DEFAULT_KW_METHOD` when set (`/info` `methods.default`). The spec's default is null                                                                                                                            |
-| `num_keywords`  | `20`       | per statistical list (the default is `kw_config.txt` `NUM_KEYWORDS`, as on the command line); at most `MAX_KEYWORDS`                                                                                                                                                                                                     |
-| `lang`          | `cs`       | Czech only (YAKE's stop words)                                                                                                                                                                                                                                                                                           |
-| `per_page`      | `true`     | also extract per page, from `lines[].page` or the file's pages (statistical); `keywords.py --per-page`                                                                                                                                                                                                                   |
+| Field           | Default       | Notes                                                                                                                                                                                                                                                                                                                    |
+|-----------------|---------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `document_json` | *optional*    | the ATRIUM document record. Its `lines[].text` are read per page (lines with `categ` `Trash` or `Empty` are left out); `content.text` when there are no lines. Not openable → 422 `invalid_record`. Send it, `file`, or both                                                                                             |
+| `file`          | *optional*    | the text as a file, read as `keywords.py` reads it (`kw_inputs.py`): nlp-enrich's CoNLL-U (no pages), a TEITOK file (pages by `<pb/>`), a line table `.csv` (`text`, `page_num`, `categ`), or `.txt` (a form feed starts a page); another kind → 415. With `document_json`, the keywords of the file go into that record |
+| `kind`          | `statistical` | `statistical`, `controlled` or `both`. `controlled` and `both` need the LLM backend (`/info` `controlled.ready`); without it they are answered 501 and nothing is returned or written                                                                                                                                    |
+| `method`        | server's      | `keybert` \| `yake` \| `legacy`; absent → the server's default: `kw_config.txt` `METHOD` (`keybert`), or `DEFAULT_KW_METHOD` when set (`/info` `methods.default`). The spec's default is null                                                                                                                            |
+| `num_keywords`  | `20`          | per statistical list (the default is `kw_config.txt` `NUM_KEYWORDS`, as on the command line); at most `MAX_KEYWORDS`                                                                                                                                                                                                     |
+| `lang`          | `cs`          | Czech only (YAKE's stop words)                                                                                                                                                                                                                                                                                           |
+| `per_page`      | `true`        | also extract per page, from `lines[].page` or the file's pages (statistical); `keywords.py --per-page`                                                                                                                                                                                                                   |
 
 `POST /extract_keywords_text` takes the same options as a JSON body (`text`, `doc_id`, `kind`,
 `method`, `num_keywords`, `lang`); the controlled kind reads the text's non-empty lines as one page.
@@ -147,7 +147,9 @@ row). With the switch on and no sheet at the path, the controlled kind does not 
 force, and `composite_halves`, how many halves are accepted.
 
 The entity links: `entities[]` rows of the record (nlp-enrich's) whose lemma or surface is a vocabulary
-term get a `pid` with the term's AMČR URI and its AAT exact match (`vocab_manager.resolve_pid`).
+term get a `pid` with the term's AMČR URI and its AAT exact match (`vocab_manager.resolve_pid`). A vocabulary
+that cannot be consulted for them, such as a flat file beside it that cannot be read, fails the call (500), and no
+record comes back.
 
 ### JSON response
 
@@ -180,13 +182,8 @@ term get a `pid` with the term's AMČR URI and its AAT exact match (`vocab_manag
 }
 ```
 
-`kinds` has one entry per kind asked for:
-
-- `ok`: it ran.
-- `skipped`: it was asked for with the other kind and is not available here.
-
-A kind that ran and failed fails the whole call: no keywords and no record come back
-([Errors](#errors)).
+`kinds` has one entry per kind asked for, each `ok`: it ran. A kind that was asked for and cannot run here (501),
+or that ran and failed, fails the whole call: no keywords and no record come back ([Errors](#errors)).
 
 An `enrichment` item's `page` and `line` are the record's line key: an item keeps its `line` only
 when it names one of the record's `lines[]`, so an item of a `file` sent beside a record, or of a record without
@@ -227,8 +224,9 @@ of problems as `errors`.
 | 422  | `limit_exceeded` | `num_keywords` over `MAX_KEYWORDS`; a reply cut at `LLM_MAX_NEW_TOKENS`; a document given up after `LLM_MAX_CONSECUTIVE_ERRORS` failed lines in a row once some lines were answered (`limit.effect` `stopped`) | ask for fewer keywords, or raise the setting `limit.key` names                                                                              |
 | 422  | `null`           | a record or text with nothing to read, the legacy method without lemmas, a value outside the spec's enums or bounds                                                                                            | fix the field `errors` or `detail` names; the legacy method needs lemmas                                                                    |
 | 429  | `busy`           | every extraction slot taken; retry after `Retry-After` seconds                                                                                                                                                 | retry after `Retry-After`; add replicas if it persists                                                                                      |
-| 500  | `null`           | a method's package is missing or the KeyBERT model could not be loaded, or the record this service built does not validate — the detail names the cause                                                        | install the package `detail` names, or fill `HF_HOME` (see [Models and caches](#models-and-caches)); report a record that does not validate |
-| 501  | `null`           | `kind=controlled` alone in a deployment without a working LLM backend — the detail says what is missing (`/info` `controlled.detail`)                                                                          | configure the LLM backend `/info` `controlled.detail` names, or ask for `kind=statistical`                                                  |
+| 500  | `null`           | a method's package or the KeyBERT model could not be loaded, the method failed mid-extraction (nothing is returned or written), or the record this service built is invalid; the detail names the cause        | install the package `detail` names, or fill `HF_HOME` ([Models and caches](#models-and-caches)); report repeated failures, invalid records  |
+| 500  | `null`           | the vocabulary could not be consulted for `entities[].pid` (a flat file beside it cannot be read); nothing is returned or written                                                                              | fix or rebuild the vocabulary files the detail names (`vocab_build.py`)                                                                     |
+| 501  | `null`           | `kind=controlled` or `kind=both` in a deployment without a working LLM backend — the detail says what is missing (`/info` `controlled.detail`); nothing is returned or written                                 | configure the LLM backend `/info` `controlled.detail` names, or ask for `kind=statistical`                                                  |
 | 502  | `null`           | the controlled kind ran (alone or with `kind=both`) and a call to the LLM backend failed — the detail carries the first failure; no partial result comes back                                                  | check the LLM backend (key, model, server); retry later                                                                                     |
 
 ## Limits
@@ -267,8 +265,7 @@ thread that cannot be stopped, and each LLM call has its own (`LLM_TIMEOUT`).
 There are none: a 200 carries everything that was asked for, or the call fails. Read these before using the
 result:
 
-- `kinds` says per kind `ok` or `skipped` (asked for with the other, not available here: no `enrichment` is
-  written).
+- `kinds` lists each kind asked for, and each one ran (`ok`): a kind that cannot run here fails the call (501).
 - `limits_applied` lists the sampling and splitting the result rests on.
 - Every line the quality filter kept has its `enrichment` item. `controlled.outcome` tells `empty` (asked,
   nothing found) from `not-asked`.
@@ -352,7 +349,7 @@ Every request is synchronous, so there is no background work to wait for. A cont
 record can outlast the drain, so give such a deployment a longer `GRACEFUL_SHUTDOWN_S` and grace period.
 
 The container exits **143** (128 + SIGTERM) after a clean shutdown, not 0: uvicorn re-raises the captured signal on
-purpose, so a supervisor sees the real cause. That is a normal stop, not a crash. The hub's [docs/k8s_deployment.md](https://github.com/ufal/atrium-keyword-extract/blob/test/docs/k8s_deployment.md)
+purpose, so a supervisor sees the real cause. That is a normal stop, not a crash. The hub's [docs/k8s_deployment.md](https://github.com/ufal/atrium-project/blob/main/docs/k8s_deployment.md)
 has the full grace-period budget and the Kubernetes probe contract.
 
 ## OpenAPI (the typed contract)

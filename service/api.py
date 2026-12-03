@@ -5,9 +5,9 @@ One service for the stage "keywords", ``POST /extract_keywords`` (atrium-keyword
 record after nlp-enrich (or plain text) in, its keywords out. Two kinds run here, chosen by
 ``kind``, and stay apart in the response:
 
-* ``statistical`` — KeyBERT (the default), YAKE, or the legacy KER method of nlp-enrich's
-  ``keywords.py``: the document's and each page's keywords, every one with its method, score
-  and rank.
+* ``statistical`` (the default kind) — KeyBERT (the default method), YAKE, or the legacy KER
+  method of nlp-enrich's ``keywords.py``: the document's and each page's keywords, every one with
+  its method, score and rank.
 * ``controlled`` — the LLM over the AMČR and TEATER vocabularies (atrium-keyword-extract#2), the
   successor of llm-enrich's ``/extract_keywords``: per qualifying line, the vocabulary term that
   describes it (``teater_category``, with the ``{source, id}`` records behind it) and the
@@ -16,7 +16,7 @@ record after nlp-enrich (or plain text) in, its keywords out. Two kinds run here
   flags of ``llm_config.txt`` — the GPU research path's prompt — and the model is reached
   through an inference service (``LLM_BACKEND``: OpenRouter or a local Ollama), never loaded
   into this image (``llm_client_shared.py``). A deployment without a configured backend answers
-  ``kind=controlled`` with 501, and ``kind=both`` reports the controlled kind as ``skipped``.
+  ``kind=controlled`` and ``kind=both`` with 501.
 
 The typed contract (atrium-project#32 round 2): every route declares its response model and its
 error statuses, so the committed ``service/openapi.json`` — attached to every release, and what the
@@ -190,8 +190,8 @@ class KindOutcome(BaseModel):
     kind: str = Field(description="`statistical` or `controlled`.")
     status: str = Field(
         description=(
-            "`ok` (it ran) or `skipped` (it was asked for with others and is not available). A kind that ran and "
-            "failed fails the call (D13)."
+            "`ok`: it ran. A kind that was asked for and cannot run here (501), or that ran and failed, fails "
+            "the call (D13)."
         )
     )
     detail: Optional[str] = Field(description="Why it did not run, or null.")
@@ -388,7 +388,9 @@ class ControlledInfo(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    ready: bool = Field(description="Whether `kind=controlled` can run (else it is answered 501).")
+    ready: bool = Field(
+        description="Whether `kind=controlled` and `kind=both` can run (else they are answered 501)."
+    )
     detail: Optional[str] = Field(description="Why it cannot, or null.")
     backend: Optional[str] = Field(description="`LLM_BACKEND`: `openrouter` or `ollama`.")
     model: Optional[str] = Field(description="The model id; null until configured.")
@@ -411,7 +413,9 @@ class ExtractTextRequest(BaseModel):
 
     text: str = Field(min_length=1, description="The text to extract keywords from.")
     doc_id: str = Field("document", description="The document's id, echoed in the response.")
-    kind: Kind = Field("both", description="`statistical`, `controlled` or `both`.")
+    kind: Kind = Field(
+        "statistical", description="`statistical` (the default), `controlled` or `both`."
+    )
     method: Optional[Method] = Field(
         None, description="The statistical method; the server default when absent."
     )
@@ -812,6 +816,9 @@ def _write_record(
                 logger=pd,
                 log_input=False,  # the record read is named when the run opens (_run)
             )
+        except llm.VocabularyUnavailable as exc:
+            # The record would lack the entities[].pid links its vocabulary gives (D13).
+            raise HTTPException(500, f"No record is written: {exc}") from exc
         except RuntimeError as exc:
             # A record this service built wrong is a defect on this side: 500, never a 502.
             raise HTTPException(500, f"Document record rejected by its own schema: {exc}") from exc
@@ -856,8 +863,9 @@ async def _run(
     """
     statistical = kind in ("statistical", "both")
     controlled = kind in ("controlled", "both")
-    ready = _controlled_ready()
-    if kind == "controlled" and not ready:
+    if controlled and not _controlled_ready():
+        # `both` too: a 200 with the statistical keywords alone would write the record without the
+        # controlled kind that was asked for, a partial result (D13).
         raise HTTPException(
             501,
             "The controlled kind (the LLM over the AMČR and TEATER vocabularies) is not available in this "
@@ -873,7 +881,7 @@ async def _run(
             "(MAX_CONCURRENT_REQUESTS).",
             retry_after_s=_BUSY_RETRY_AFTER_S,
         )
-    engine = _controlled if (controlled and ready) else None
+    engine = _controlled if controlled else None
     config: Dict[str, Any] = {"kind": kind, "method": method, "num_keywords": num_keywords}
     if statistical:
         # The statistical settings under the command line's keys, from the same builder
@@ -904,6 +912,12 @@ async def _run(
                 raise HTTPException(
                     500, f"The {method} method is not available in this image: {exc}"
                 ) from exc
+            except kw.KeywordExtractionError as exc:
+                # A method that fails mid-extraction fails the call: an empty keywords block would
+                # read as "no keywords", and the record would be written with it (D13, #84).
+                raise HTTPException(
+                    500, f"The {method} method failed; no keywords are returned or written: {exc}"
+                ) from exc
         if engine is not None:
             controlled_out = await loop.run_in_executor(None, _run_controlled, doc, doc_id, engine)
     finally:
@@ -928,15 +942,7 @@ async def _run(
     written: Optional[Dict[str, Any]] = None
     #: The controlled kind's results when they go into the record (None: it contributed nothing).
     contributed: Optional[List[dict]] = None
-    if controlled and engine is None:
-        kinds.append(
-            {
-                "kind": "controlled",
-                "status": "skipped",
-                "detail": f"not available in this deployment: {_controlled_unavailable()}",
-            }
-        )
-    elif controlled_out is not None:
+    if controlled_out is not None:
         results, stats, errors = controlled_out
         outcome = llm.classify_outcome(results, stats)
         if outcome == llm.OUTCOME_FAILED:
@@ -1034,7 +1040,8 @@ async def info() -> Dict[str, Any]:
 attach_health(app, state=_state)
 
 #: The statuses a call refuses or fails with (§4.4), beyond the app-wide 422/500. 501: the controlled
-#: kind alone, in a deployment without an LLM backend; 502: a call to that backend failed (D13).
+#: kind, alone or with `both`, in a deployment without an LLM backend; 502: a call to that backend
+#: failed (D13).
 _EXTRACT_ERRORS = (413, 429, 501, 502)
 
 _RECORD_HELP = (
@@ -1056,8 +1063,8 @@ _METHOD_PARAM_HELP = (
     "`methods.default`, the `DEFAULT_KW_METHOD` setting)."
 )
 _KIND_HELP = (
-    "`statistical`, `controlled` or `both`. `controlled` needs the deployment's LLM backend (`/info` "
-    "`controlled.ready`); with `both`, a controlled kind that cannot run is reported in `kinds`."
+    "`statistical` (the default), `controlled` or `both`. `controlled` and `both` need the deployment's LLM "
+    "backend (`/info` `controlled.ready`); without it they are answered 501."
 )
 
 
@@ -1074,7 +1081,7 @@ async def extract_keywords(
         None, description=_RECORD_HELP, json_schema_extra={"contentMediaType": "application/json"}
     ),
     file: UploadFile = File(None, description=_FILE_HELP),  # noqa: B008
-    kind: Kind = Form("both", description=_KIND_HELP),  # noqa: B008
+    kind: Kind = Form("statistical", description=_KIND_HELP),  # noqa: B008
     method: Optional[Method] = Form(None, description=_METHOD_PARAM_HELP),  # noqa: B008
     num_keywords: int = Form(
         kw.DEFAULT_NUM_KEYWORDS,
