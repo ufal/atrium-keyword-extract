@@ -3,7 +3,7 @@
   "info": {
     "title": "ATRIUM keyword-extract API",
     "description": "The record after nlp-enrich, or a text → its statistical keywords (per document and page, with the method, score and rank of every keyword) and its controlled keywords (the AMČR/TEATER vocabulary term of each line, chosen by an LLM).",
-    "version": "2.0.0-beta",
+    "version": "2.0.1-beta",
     "x-atrium-service": "atrium-keyword-extract",
     "x-atrium-service-previous": "atrium-nlp-enrich"
   },
@@ -1106,8 +1106,8 @@
               "both"
             ],
             "title": "Kind",
-            "description": "`statistical`, `controlled` or `both`. `controlled` needs the deployment's LLM backend (`/info` `controlled.ready`); with `both`, a controlled kind that cannot run is reported in `kinds`.",
-            "default": "both"
+            "description": "`statistical` (the default), `controlled` or `both`. `controlled` and `both` need the deployment's LLM backend (`/info` `controlled.ready`); without it they are answered 501.",
+            "default": "statistical"
           },
           "method": {
             "anyOf": [
@@ -1176,7 +1176,7 @@
           "ready": {
             "type": "boolean",
             "title": "Ready",
-            "description": "Whether `kind=controlled` can run (else it is answered 501)."
+            "description": "Whether `kind=controlled` and `kind=both` can run (else they are answered 501)."
           },
           "detail": {
             "anyOf": [
@@ -1913,8 +1913,8 @@
               "both"
             ],
             "title": "Kind",
-            "description": "`statistical`, `controlled` or `both`.",
-            "default": "both"
+            "description": "`statistical` (the default), `controlled` or `both`.",
+            "default": "statistical"
           },
           "method": {
             "anyOf": [
@@ -2132,7 +2132,7 @@
           "status": {
             "type": "string",
             "title": "Status",
-            "description": "`ok` (it ran) or `skipped` (it was asked for with others and is not available). A kind that ran and failed fails the call (D13)."
+            "description": "`ok`: it ran. A kind that was asked for and cannot run here (501), or that ran and failed, fails the call (D13)."
           },
           "detail": {
             "anyOf": [

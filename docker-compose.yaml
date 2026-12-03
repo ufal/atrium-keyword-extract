@@ -78,17 +78,19 @@ services:
 
   kw-llm:
     profiles: [llm]
-    image: ghcr.io/ufal/atrium-keyword-extract-llm:${ATRIUM_VERSION:-dev}
+    # Built here only: the research LLM batch is not published with a release (atrium-project#67 R7).
+    image: atrium-keyword-extract-llm:local
+    pull_policy: build
     user: "${ATRIUM_UID:-10001}:0"   # see the kw service above (roadmap B6)
     build:
       context: .
       target: llm
       args:
-        ATRIUM_RUNNER_IMAGE: ghcr.io/ufal/atrium-keyword-extract-llm:${ATRIUM_VERSION:-dev}
+        ATRIUM_RUNNER_IMAGE: atrium-keyword-extract-llm:local
         ATRIUM_RUNNER_REPO: https://github.com/ufal/atrium-keyword-extract
         ATRIUM_RUNNER_REF: ${ATRIUM_RUNNER_REF:-dev}
     environment:
-      ATRIUM_RUNNER_IMAGE: ghcr.io/ufal/atrium-keyword-extract-llm:${ATRIUM_VERSION:-dev}
+      ATRIUM_RUNNER_IMAGE: atrium-keyword-extract-llm:local
       ATRIUM_RUNNER_REPO: https://github.com/ufal/atrium-keyword-extract
       ATRIUM_RUNNER_REF: ${ATRIUM_RUNNER_REF:-dev}
       HF_HOME: /cache/huggingface

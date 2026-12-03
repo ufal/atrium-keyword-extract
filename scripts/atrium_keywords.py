@@ -49,7 +49,7 @@ TIMEOUT_S = 1800  # the controlled kind makes one language-model call per line
 
 HINTS = {
     429: "every extraction slot is busy: retry after the Retry-After seconds",
-    501: "the server has no working LLM backend: use --kind statistical, or see --info (controlled.detail)",
+    501: "the server has no working LLM backend: leave out --kind (statistical), or see --info (controlled.detail)",
     502: "the LLM backend failed every call: check the backend named in --info, or use --kind statistical",
 }
 
@@ -125,7 +125,9 @@ def http_json(url: str, data: bytes = None, content_type: str = None, timeout: i
 
 def options(args) -> dict:
     """The options both endpoints take; the server's defaults apply to what is left out."""
-    chosen = {"kind": args.kind, "num_keywords": args.num_keywords, "lang": args.lang}
+    chosen = {"num_keywords": args.num_keywords, "lang": args.lang}
+    if args.kind:
+        chosen["kind"] = args.kind
     if args.method:
         chosen["method"] = args.method
     return chosen
@@ -253,8 +255,7 @@ def main() -> None:
     parser.add_argument(
         "--kind",
         choices=["statistical", "controlled", "both"],
-        default="both",
-        help="which keywords (default: both; controlled needs the server's LLM backend)",
+        help="which keywords (default: the server's, statistical; controlled and both need its LLM backend)",
     )
     parser.add_argument(
         "--method", choices=["keybert", "yake", "legacy"], help="statistical method (default: the server's, see --info)"
