@@ -1586,3 +1586,14 @@ Documentation only; no code, test or configuration change.
 * **Not pushed.**
 
 * `date-released` is 2026-12-03, the planned tag day (was 2026-12-02).
+
+## 2026-12-02 — atrium-project#84: text and CSV files must be UTF-8 (`v2-beta-d13`)
+
+* **The open item of round 5:** `kw_inputs.from_txt` and `from_csv` decoded with `errors="replace"`. They now
+  decode `utf-8-sig` strictly through `_utf8()`; a file that is not UTF-8 raises `ValueError` ("The text file is not
+  UTF-8" / "The CSV file is not UTF-8"), so the command line fails that document and exits 1, and the service answers
+  422. An upload without a file name is read as text, so a binary upload is now a 422 too.
+* **Tests:** `tests/test_read_write_failure.py`: both readers, a byte-order mark, both uploads, and a run over a
+  folder with one bad and one good text file.
+* **Docs:** `docs/usage.md` (the CLI–service table); the CONTRIBUTING row for the next release.
+* **Not pushed.**
