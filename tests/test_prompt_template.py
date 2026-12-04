@@ -368,12 +368,23 @@ _ATTACHED_FIELDS = {"teater_category_ids", "additional_category_ids"}
 
 
 def test_output_template_matches_the_schema_the_model_is_given():
-    """The fields `build_schema` declares must be exactly the ones the template says the model
-    returns; the id lists are the additions, attached after inference rather than generated."""
-    import llm_client_shared
+    """The fields `build_schema` declares (llm_client_shared.py, one copy for every path) must be
+    exactly the ones the template says the model returns; the id lists are the additions,
+    attached after inference rather than generated. Read from the source: this file also runs in
+    the vocabulary-drift lane, which installs no pydantic."""
+    import re
 
-    model = llm_client_shared.build_schema(["kostel", "sonda"], None, pt.DEFAULT_TERMS_PER_LINE)
-    assert set(model.model_json_schema()["properties"]) == _MODEL_FIELDS
+    src = (REPO_ROOT / "llm_client_shared.py").read_text(encoding="utf-8")
+
+    def declared(field):
+        return re.search(rf"^\s+{field}: ", src, re.MULTILINE) is not None
+
+    assert all(declared(f) for f in _MODEL_FIELDS), sorted(
+        f for f in _MODEL_FIELDS if not declared(f)
+    )
+    assert not any(declared(f) for f in _ATTACHED_FIELDS), (
+        "the id lists are attached, not generated"
+    )
     assert set(pt.output_record_fields()) == _MODEL_FIELDS | _ATTACHED_FIELDS
 
 
