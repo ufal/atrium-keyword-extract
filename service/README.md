@@ -6,10 +6,10 @@ This service is the keyword step of the AMČR pipeline, after nlp-enrich. The do
 run's **paradata** (a Process Run Crate `CreateAction`). The service version is read from `para_config.txt`
 (`[tool] version`).
 
-| Kind                          | What it is                                                                                                                                                                                       | Needs                                                                                |
-|-------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------|
-| `statistical` *(the default)* | the keywords of the document and of each page, every one with its method, score and rank: KeyBERT (the default), YAKE, or the legacy KER method — the methods of this repository's `keywords.py` | nothing                                                                              |
-| `controlled`                  | per line, the AMČR/TEATER vocabulary term that describes it and the keywords found in it, chosen by a language model, with entity links to AMČR and AAT                                          | an LLM backend (`LLM_BACKEND`); without one, `kind=controlled` and `kind=both` → 501 |
+| Kind                          | What it is                                                                                                                                                                                               | Needs                                                                                |
+|-------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------|
+| `statistical` *(the default)* | the keywords of the document and of each page, every one with its method, score and rank: KeyBERT (the default), YAKE, or the legacy KER method — the methods of this repository's `keywords.py`         | nothing                                                                              |
+| `controlled`                  | per line, up to three AMČR/TEATER vocabulary terms that describe it (at most five), the most relevant first, and the keywords found in it, chosen by a language model, with entity links to AMČR and AAT | an LLM backend (`LLM_BACKEND`); without one, `kind=controlled` and `kind=both` → 501 |
 
 The response's `document_json` is the record sent, with keyword-extract's blocks written and every other block as it
 came. The `keywords` block is written when the statistical kind ran: the same document and page lists as the
@@ -119,17 +119,20 @@ keyword carries `method` and `rank`.
 
 Each line the quality filter keeps (not `Trash` or `Empty`, and long enough to read) is sent
 to the model on its own. It is marked inside its neighbours on the same page, with the document's first lines and the
-current heading as context. The model answers in a JSON schema whose `teater_category` is an enum of the
-vocabulary's terms, so it cannot invent one. It can, however, land on an unrelated term (see
+current heading as context. The model answers in a JSON schema whose terms are an enum of the
+vocabulary's terms, so it cannot invent one. A line gets up to `TERMS_PER_LINE` terms (`llm_config.txt`: 3, at most
+5), the most relevant first; `/info` `controlled.prompt.terms_per_line` says how many. It can, however, land on an unrelated term (see
 [Known limits](#known-limits)):
 
-| Field                   | What it is                                                                                                                                                                                                                               |
-|-------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `teater_category`       | the vocabulary term that describes the line, or `Nerelevantní (meta-text)` for a line that is not archaeology. A homonym the vocabulary build qualified (`zámek (sídlo elity)`) comes back bare (`zámek`); its ids tell the senses apart |
-| `teater_category_ids`   | every AMČR/TEATER record the term stands for (`{source, id}`): its own and those of the same label the build merged into it. `EMIT_CATEGORY_IDS=false` in `llm_config.txt` leaves it out                                                 |
-| `extracted_keywords_cs` | the archaeological terms found in the line, in Czech; empty for meta-text                                                                                                                                                                |
-| `extracted_keywords_en` | their English translations, in the same order                                                                                                                                                                                            |
-| `confidence_score`      | the model's confidence in `teater_category`, 0–1                                                                                                                                                                                         |
+| Field                     | What it is                                                                                                                                                                                                                                                                                                |
+|---------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `teater_category`         | the most relevant vocabulary term of the line, or `Nerelevantní (meta-text)` for a line that is not archaeology. A homonym the vocabulary build qualified (`zámek (sídlo elity)`) comes back bare (`zámek`); its ids tell the senses apart                                                                |
+| `teater_category_ids`     | every AMČR/TEATER record the term stands for (`{source, id}`): its own and those of the same label the build merged into it. `EMIT_CATEGORY_IDS=false` in `llm_config.txt` leaves it out                                                                                                                  |
+| `additional_categories`   | the further terms the line supports, the more relevant first, at most `TERMS_PER_LINE` − 1; empty when no other term applies and on a meta-text line. Never `teater_category` again, the meta-text label, or a twin of a term already given (another spelling, word order, or a broader or narrower form) |
+| `additional_category_ids` | the records behind each of them, one list per term in the same order, as `teater_category_ids`; absent with `EMIT_CATEGORY_IDS=false`                                                                                                                                                                     |
+| `extracted_keywords_cs`   | the archaeological terms found in the line, in Czech; empty for meta-text                                                                                                                                                                                                                                 |
+| `extracted_keywords_en`   | their English translations, in the same order                                                                                                                                                                                                                                                             |
+| `confidence_score`        | the model's confidence in `teater_category`, 0–1                                                                                                                                                                                                                                                          |
 
 The prompt is the research GPU path's (`llm_run.py`): `prompts/system_prompt.txt` with the blocks the
 `PROMPT_*` flags of `llm_config.txt` select, then the vocabulary in the `PROMPT_VOCAB_GROUPING` layout,
@@ -144,7 +147,7 @@ when `data_samples/vocab/composite_halves.csv` accepts the half (`ACCEPT_COMPOSI
 `COMPOSITE_HALVES_PATH` in `llm_config.txt`; the sheet is `vocab_review.py --composite-halves`, reviewed per
 row). With the switch on and no sheet at the path, the controlled kind does not start, and
 `/info` `controlled.detail` names the fix. `/info` `controlled.prompt` reports `blocks`, the prompt blocks in
-force, and `composite_halves`, how many halves are accepted.
+force, `composite_halves`, how many halves are accepted, and `terms_per_line`.
 
 The entity links: `entities[]` rows of the record (nlp-enrich's) whose lemma or surface is a vocabulary
 term get a `pid` with the term's AMČR URI and its AAT exact match (`vocab_manager.resolve_pid`). A vocabulary
@@ -276,7 +279,7 @@ result:
   starts a word that is no term is finished as a term sharing its start: `zvonice` (a bell tower) for
   Bell Beaker vessels, `Pentelikon` (a mountain) for *peníz* (a coin). The prompt rules and the accepted composite
   halves reduce it. In the third round of research runs (`data_samples/KW_PER_DOC_LLM_R3_*`), Qwen3.8-27B had none
-  left, while the Qwen3.6 models still gave `zvonice` and `prahory`. `score_categories.py` counts it in a run. With OpenRouter and Ollama the reply is checked
+  left, while the Qwen3.6 models still gave `zvonice` and `prahory`. With OpenRouter and Ollama the reply is checked
   after it arrives, so only a provider that decodes under the schema can be forced.
 - **`confidence_score` is not calibrated.** Most lines get one of two values (0.95, 0.85): do not rank or
   filter on it.

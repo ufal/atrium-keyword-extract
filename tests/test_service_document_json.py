@@ -138,6 +138,31 @@ def test_ids_are_attached_and_a_qualified_homonym_comes_back_bare(controlled):
     assert meta["extracted_keywords_cs"] == [] and meta["extracted_keywords_en"] == []
 
 
+def test_a_line_gets_its_further_terms_with_their_records_in_the_answer_and_the_record(controlled):
+    """atrium-keyword-extract#2 (2026-12-04): several terms a line on the service too, three by
+    default. The model named `zámek` and `keramika` for the third line; before, the schema the
+    service validated under had no `additional_categories`, so the second term was dropped."""
+    body = _post(kind="controlled").json()
+    church, chateau, meta = body["enrichment"]["items"]
+    assert chateau["teater_category"] == "zámek"
+    assert chateau["additional_categories"] == ["keramika"]
+    (ids,) = chateau["additional_category_ids"]
+    assert ids and all({"source", "id"} <= set(ref) for ref in ids)
+    assert (church["additional_categories"], church["additional_category_ids"]) == ([], [])
+    assert meta["additional_categories"] == []
+    record_item = body["document_json"]["enrichment"]["items"][1]
+    assert record_item["additional_categories"] == ["keramika"]
+    assert "document_json_schema_error" not in body
+    assert body["paradata"]["paradataRecord"]["config"]["terms_per_line"] == 3
+
+
+def test_further_terms_ids_stay_out_when_emit_category_ids_is_off(controlled):
+    controlled.engine["emit_ids"] = False
+    chateau = _post(kind="controlled").json()["enrichment"]["items"][1]
+    assert chateau["additional_categories"] == ["keramika"]
+    assert "additional_category_ids" not in chateau
+
+
 def test_ids_stay_out_when_emit_category_ids_is_off(controlled):
     controlled.engine["emit_ids"] = False
     items = _post(kind="controlled").json()["enrichment"]["items"]
@@ -351,3 +376,5 @@ def test_info_reports_the_controlled_kind(controlled):
     )
     assert prompt["blocks"][0] == "role"
     assert prompt["composite_halves"] > 0
+    # Several terms a line are the standard (#2): the ranked block renders, three by default.
+    assert prompt["terms_per_line"] == 3 and "rule.ranked_terms" in prompt["blocks"]

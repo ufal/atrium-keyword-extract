@@ -40,6 +40,7 @@ the vocabulary must agree with whichever is in force (see
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence
@@ -75,16 +76,24 @@ BLOCK_FLAGS: Dict[str, str] = {
     "examples": "PROMPT_EXAMPLES",
 }
 
-# Up to how many vocabulary terms the model names per line, the most important first
-# (atrium-keyword-extract#2, K4TEL and David Spáčil, 2026-11-13: "up to three terms per line, ordered
-# from the most important"). 1, the default, is the shipped single-term answer; above 1 the block
-# below renders and llm_run.build_schema() adds `additional_categories` (at most N - 1 terms). The
-# research GPU path only: the service's record keeps one term per line.
+# Up to how many vocabulary terms the model names per line, the most relevant first: the
+# controlled kind's standard on every path, the service and its record included
+# (atrium-keyword-extract#2; one term per line was the wrong requirement, the user, 2026-12-04).
+# Above 1 the block below renders and llm_client_shared.build_schema() adds
+# `additional_categories` (at most N - 1 terms); 1 gives the single-term answer.
 TERMS_PER_LINE_FLAG = "TERMS_PER_LINE"
-MAX_TERMS_PER_LINE = 3
+DEFAULT_TERMS_PER_LINE = 3
+MAX_TERMS_PER_LINE = 5
 RANKED_TERMS_BLOCK = "rule.ranked_terms"
 #: The placeholder in the block's text that becomes N - 1.
 RANKED_TERMS_PLACEHOLDER = "{max_additional}"
+#: The examples' placeholder lines: the further terms of the first example, and the empty list
+#: of the meta-text example. Above 1 they become an `additional_categories` line; at 1 they go.
+EXAMPLE_TERMS_PLACEHOLDER = "{additional_categories}"
+EXAMPLE_NO_TERMS_PLACEHOLDER = "{additional_categories_none}"
+#: The first example's further terms (vocabulary labels), cut to N - 1.
+EXAMPLE_ADDITIONAL_TERMS = ("vrcholný středověk", "základy")
+EXAMPLES_BLOCK = "examples"
 
 # The three-way switch. Values map to the block that carries that wording; "off" renders
 # no guardrail at all.
@@ -218,10 +227,10 @@ def resolve_grouping(config: Optional[Dict[str, str]] = None) -> str:
 
 
 def resolve_terms_per_line(config: Optional[Dict[str, str]] = None) -> int:
-    """``TERMS_PER_LINE``, validated: an integer from 1 to :data:`MAX_TERMS_PER_LINE` (default 1).
-    Anything else is an error, not a fallback: a run would otherwise report ranked terms it never
-    asked for."""
-    raw = str((config or {}).get(TERMS_PER_LINE_FLAG, "1")).strip()
+    """``TERMS_PER_LINE``, validated: an integer from 1 to :data:`MAX_TERMS_PER_LINE` (default
+    :data:`DEFAULT_TERMS_PER_LINE`, also for a config without the key). Anything else is an error,
+    not a fallback: a run would otherwise report terms it never asked for."""
+    raw = str((config or {}).get(TERMS_PER_LINE_FLAG, DEFAULT_TERMS_PER_LINE)).strip()
     try:
         value = int(raw)
     except ValueError:
@@ -303,9 +312,32 @@ def render(
 
 
 def _block_text(name: str, body: str, config: Optional[Dict[str, str]]) -> str:
-    """A block's text as the model reads it: the ranked-terms block gets its number filled in."""
+    """A block's text as the model reads it: the ranked-terms block gets its number filled in, and
+    the examples show `additional_categories` when the model is asked for more than one term."""
     if name == RANKED_TERMS_BLOCK:
         return body.replace(RANKED_TERMS_PLACEHOLDER, str(resolve_terms_per_line(config) - 1))
+    if name == EXAMPLES_BLOCK:
+        extra = resolve_terms_per_line(config) - 1
+        lines = []
+        for line in body.split("\n"):
+            stripped = line.strip()
+            if stripped in (EXAMPLE_TERMS_PLACEHOLDER, EXAMPLE_NO_TERMS_PLACEHOLDER):
+                if extra < 1:
+                    continue
+                terms = (
+                    EXAMPLE_ADDITIONAL_TERMS[:extra]
+                    if stripped == EXAMPLE_TERMS_PLACEHOLDER
+                    else ()
+                )
+                indent = line[: len(line) - len(line.lstrip())]
+                line = (
+                    indent
+                    + '"additional_categories": '
+                    + json.dumps(list(terms), ensure_ascii=False)
+                    + ","
+                )
+            lines.append(line)
+        return "\n".join(lines)
     return body
 
 

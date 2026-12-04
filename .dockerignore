@@ -40,7 +40,6 @@ agent_dev_logs/
 # release line"; .github/production-image.json is the api image's closure).
 corpus_review.py
 vocab_review.py
-score_categories.py
 # The decision models (atrium-project#83, parked during the pilot): dm_run.py, the rule client and
 # the question-set layout, run from a checkout, never from an image; no published target's
 # entrypoint reaches them (.github/production-image.json).

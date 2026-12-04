@@ -55,6 +55,7 @@ import transformers.tokenization_utils_base as _tub  # noqa: E402
 
 from api_util import teitok_read  # noqa: E402
 from api_util.teitok_read import doc_id_from_path  # noqa: E402
+from llm_client_shared import answer_dump  # noqa: E402,F401  (re-exported: llm_utils.answer_dump)
 
 
 def validate_llm_output(
@@ -83,30 +84,9 @@ def validate_llm_output(
                 f"[{file_id}] Persistent validation error P{page_num} L{line_num}: {exc}"
             ) from exc
 
-    dump_data = answer_dump(semantic_data)
-
-    if dump_data.get("teater_category") == "Nerelevantní (meta-text)":
-        dump_data["extracted_keywords_cs"] = []
-        dump_data["extracted_keywords_en"] = []
-
-    return dump_data
-
-
-def answer_dump(semantic_data: Any) -> Dict[str, Any]:
-    """One answer as the run writes it: the enum terms as the vocabulary spells them.
-
-    ``teater_category`` is the most important term (``category_name()``); with ranked terms
-    (``TERMS_PER_LINE`` > 1, atrium-keyword-extract#2) ``additional_categories`` holds the others,
-    the more important first, deduplicated (``category_names()``).
-    """
-    dump_data = semantic_data.model_dump()
-    if hasattr(semantic_data, "category_name"):
-        dump_data["teater_category"] = semantic_data.category_name()
-    else:
-        dump_data["teater_category"] = dump_data.get("teater_category", "")
-    if "additional_categories" in dump_data and hasattr(semantic_data, "category_names"):
-        dump_data["additional_categories"] = semantic_data.category_names()[1:]
-    return dump_data
+    # The vocabulary's spellings, the further terms (#2) and the meta-text rule, as every path
+    # writes them (llm_client_shared.answer_dump).
+    return answer_dump(semantic_data)
 
 
 def _patch_tokenizer_compat() -> bool:
@@ -2846,7 +2826,7 @@ def process_document(
                     "role": "user",
                     "content": (
                         f"DOCUMENT CONTEXT:\n{context_chunk}\n\n"
-                        "Task: Extract keywords and determine the TEATER category "
+                        "Task: Extract keywords and determine the TEATER category or categories "
                         "ONLY for the line marked inside <target_line>."
                     ),
                 },
@@ -2884,7 +2864,7 @@ def process_document(
                 while len(ids) > input_limit and narrower >= 0:
                     messages[1]["content"] = (
                         f"DOCUMENT CONTEXT:\n{get_context_window(rows, i, window=narrower)}\n\n"
-                        "Task: Extract keywords and determine the TEATER category "
+                        "Task: Extract keywords and determine the TEATER category or categories "
                         "ONLY for the line marked inside <target_line>."
                     )
                     prompt = _format_chat_prompt(messages, tokenizer, model_key)
@@ -3186,7 +3166,7 @@ def process_document_vllm(
                 "role": "user",
                 "content": (
                     f"DOCUMENT CONTEXT:\n{context_chunk}\n\n"
-                    "Task: Extract keywords and determine the TEATER category "
+                    "Task: Extract keywords and determine the TEATER category or categories "
                     "ONLY for the line marked inside <target_line>."
                 ),
             },

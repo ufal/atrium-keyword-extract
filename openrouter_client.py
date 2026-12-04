@@ -398,8 +398,11 @@ def main(argv: Optional[List[str]] = None) -> None:
             prompt_config=config,
         )
         halves = composite_halves_from_config(config)
-        LineModel = build_schema(line_terms, halves)
-        DocModel = build_document_schema(doc_terms, halves)
+        # Several terms a line, the most relevant first (TERMS_PER_LINE, #2): the schema asks for
+        # what the prompt asks for, so no further term is dropped on the way.
+        terms_per_line = prompt_template.resolve_terms_per_line(config)
+        LineModel = build_schema(line_terms, halves, terms_per_line)
+        DocModel = build_document_schema(doc_terms, halves, terms_per_line)
         line_maps = category_maps(vocab_data, line_terms, excluded_themes)
         doc_maps = category_maps(vocab_data, doc_terms, excluded_themes)
 

@@ -207,7 +207,8 @@ class CategoryId(BaseModel):
 
 
 class EnrichmentItem(BaseModel):
-    """The controlled keywords of one line: the vocabulary term that describes it, and what it says."""
+    """The controlled keywords of one line: the vocabulary terms that describe it, the most relevant
+    first, and what it says."""
 
     model_config = ConfigDict(extra="allow")
 
@@ -225,8 +226,8 @@ class EnrichmentItem(BaseModel):
     )
     teater_category: str = Field(
         description=(
-            "The vocabulary term the model chose for the line, by its label, or `Nerelevantní (meta-text)` for a "
-            "line that is not archaeology (its keyword lists are then empty)."
+            "The most relevant vocabulary term the model chose for the line, by its label, or `Nerelevantní "
+            "(meta-text)` for a line that is not archaeology (its keyword lists are then empty)."
         )
     )
     teater_category_ids: Optional[List[CategoryId]] = Field(
@@ -234,6 +235,21 @@ class EnrichmentItem(BaseModel):
         description=(
             "Every AMČR/TEATER record the label stands for: its own, and those of the same label the vocabulary "
             "build merged into it. Empty for the meta-text label; absent when `EMIT_CATEGORY_IDS` is off."
+        ),
+    )
+    additional_categories: Optional[List[str]] = Field(
+        None,
+        description=(
+            "The further vocabulary terms the line supports, after `teater_category`, the more relevant first, "
+            "at most `TERMS_PER_LINE` - 1 (3 terms a line by default, at most 5); empty when no other term "
+            "applies and on a meta-text line. Absent when `TERMS_PER_LINE` is 1."
+        ),
+    )
+    additional_category_ids: Optional[List[List[CategoryId]]] = Field(
+        None,
+        description=(
+            "The records behind each of `additional_categories`, in the same order; absent when "
+            "`EMIT_CATEGORY_IDS` is off."
         ),
     )
     confidence_score: float = Field(
@@ -381,6 +397,11 @@ class ControlledPrompt(BaseModel):
         "may take; each is recorded as its label (`ACCEPT_COMPOSITE_HALVES`, "
         "`COMPOSITE_HALVES_PATH`).",
     )
+    terms_per_line: int = Field(
+        3,
+        description="`TERMS_PER_LINE`: how many vocabulary terms a line gets at most, the most "
+        "relevant in `teater_category` and the others in `additional_categories` (1 to 5).",
+    )
 
 
 class ControlledInfo(BaseModel):
@@ -509,7 +530,9 @@ def _load_controlled() -> Dict[str, Any]:
         vocab_data, max_tokens=budget, excluded_themes=excluded, prompt_config=config
     )
     halves = llm.composite_halves_from_config(config)
-    model_cls = llm.build_schema(labels, halves)
+    # Several terms a line (TERMS_PER_LINE, #2): the schema asks for what the prompt asks for.
+    terms_per_line = prompt_template.resolve_terms_per_line(config)
+    model_cls = llm.build_schema(labels, halves, terms_per_line)
     id_lookup, strip_map = llm.category_maps(vocab_data, labels, excluded)
 
     # The vocabulary budget (atrium-project#53): terms that do not fit the prompt are out of the
@@ -594,6 +617,7 @@ def _load_controlled() -> Dict[str, Any]:
             "vocabulary_grouping": prompt_template.resolve_grouping(config),
             "blocks": prompt_template.rendered_blocks(config),
             "composite_halves": len(llm.offered_composite_halves(labels, halves)),
+            "terms_per_line": terms_per_line,
         },
         # Where the flat vocabulary artifacts sit, for entities[].pid: beside the vocabulary the
         # prompt was built from, so the two can never come from different builds.
@@ -891,6 +915,8 @@ async def _run(
         config["kind"] = kind
     if engine is not None:
         config.update({"backend": engine["backend"], "model": engine["model"]})
+        # How many terms a line could get (TERMS_PER_LINE, #2): it shaped the answer as the model did.
+        config["terms_per_line"] = (engine.get("prompt_info") or {}).get("terms_per_line")
     pd = ParadataLogger(PROGRAM, config, paradata_dir=None, config_dir=str(_ROOT))
     for name, content, media_type in sent:
         pd.add_input(name, content, media_type=media_type)

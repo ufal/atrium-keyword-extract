@@ -93,34 +93,6 @@ OVERRIDE_KEYS = frozenset({"facet", "sub", "qualifier_cs", "same_as", "same_as_s
 PARADATA_COMPONENTS = {"amcr": "amcr_vocab", "teater": "teater_data"}
 
 
-#: The three vocabularies of the comparison asked on atrium-keyword-extract#2 (David Spáčil and
-#: motyc, 2026-11-13): AMČR alone, TEATER alone, and their union, the one the pipeline reads. The
-#: per-source files are the union's nesting applied to one source (`vocab_build.py --from-flat`).
-VOCAB_VARIANTS = {
-    "amcr": "data_samples/vocab/amcr_nested.json",
-    "teater": "data_samples/vocab/teater_nested.json",
-    "union": "data_samples/vocab/union_nested.json",
-}
-
-
-def vocab_variant_config(config: Dict[str, str], variant: str) -> Dict[str, str]:
-    """``config`` for a run over one of :data:`VOCAB_VARIANTS`: its ``VOCAB_PATH``, an
-    ``OUTPUT_DIR`` of its own (``<OUTPUT_DIR>_<variant>``: a run skips the documents whose output
-    is already there, so three runs into one folder would answer only the first), and
-    ``VOCAB_VARIANT``, which the paradata ``config`` records beside the vocabulary's SHA-512."""
-    if variant not in VOCAB_VARIANTS:
-        raise ValueError(
-            f"unknown vocabulary variant {variant!r}: one of {', '.join(VOCAB_VARIANTS)}"
-        )
-    out = dict(config)
-    out["VOCAB_PATH"] = VOCAB_VARIANTS[variant]
-    out["OUTPUT_DIR"] = (
-        f"{config.get('OUTPUT_DIR', 'data_samples/KW_PER_DOC_LLM').rstrip('/')}_{variant}"
-    )
-    out["VOCAB_VARIANT"] = variant
-    return out
-
-
 def vocabulary_provenance(vocab_path: str) -> Dict[str, Any]:
     """Identity of a built vocabulary, read from the ``*.meta.json`` beside it.
 

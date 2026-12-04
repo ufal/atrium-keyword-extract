@@ -41,7 +41,14 @@ import sys
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+)
 
 import prompt_template
 from api_util import teitok_read
@@ -470,17 +477,30 @@ def validate_llm_output(
                 f"[{file_id}] Persistent validation error P{page_num} L{line_num}: {exc}"
             ) from exc
 
-    dump_data = semantic_data.model_dump()
+    return answer_dump(semantic_data)
 
+
+def answer_dump(semantic_data: Any) -> Dict[str, Any]:
+    """One answer as every path writes it: the enum terms as the vocabulary spells them.
+
+    ``teater_category`` is the most relevant term (``category_name()``); with more than one term a
+    line (``TERMS_PER_LINE``, atrium-keyword-extract#2) ``additional_categories`` holds the others,
+    the more relevant first, each once (``category_names()``). A meta-text line keeps no keyword and
+    no further term.
+    """
+    dump_data = semantic_data.model_dump()
     if hasattr(semantic_data, "category_name"):
         dump_data["teater_category"] = semantic_data.category_name()
     else:
         dump_data["teater_category"] = dump_data.get("teater_category", "")
-
+    if "additional_categories" in dump_data:
+        names = semantic_data.category_names() if hasattr(semantic_data, "category_names") else []
+        dump_data["additional_categories"] = names[1:]
     if dump_data.get("teater_category") == META_TERM:
         dump_data["extracted_keywords_cs"] = []
         dump_data["extracted_keywords_en"] = []
-
+        if "additional_categories" in dump_data:
+            dump_data["additional_categories"] = []
     return dump_data
 
 
@@ -525,8 +545,7 @@ def first_letter_variants(term_names: List[str]) -> Dict[str, str]:
     """Each label spelt with the other case of its first letter, mapped to the label.
 
     A variant that is itself a label, or that two labels would share, is left out.
-    ``llm_run._first_letter_variants``, duplicated (that module imports torch);
-    tests/test_llm_client_shared.py checks that the two give the same map.
+    ``llm_run`` uses it too (its ``_first_letter_variants`` is this function).
     """
     labels = set(term_names)
     found: Dict[str, List[str]] = {}
@@ -615,19 +634,43 @@ def composite_half_variants(
     return out
 
 
-def build_schema(term_names: List[str], halves: Optional[Dict[str, str]] = None) -> type:
+def _require_further_terms(schema: Dict[str, Any]) -> None:
+    """``additional_categories`` among the JSON schema's required keys (see build_schema)."""
+    required = schema.setdefault("required", [])
+    if "additional_categories" not in required:
+        required.append("additional_categories")
+
+
+def build_schema(
+    term_names: List[str],
+    halves: Optional[Dict[str, str]] = None,
+    terms_per_line: int = 1,
+    variants_in_enum: bool = False,
+) -> type:
+    """The answer schema of one line, on every path: the most relevant vocabulary term as
+    ``teater_category`` and, with ``terms_per_line`` above 1 (``TERMS_PER_LINE``, 3 by default,
+    atrium-keyword-extract#2), up to ``terms_per_line - 1`` more, the more relevant first, as
+    ``additional_categories``. ``category_names()`` gives them in that order, each once.
+
+    ``variants_in_enum``: the GPU path (``llm_run``) decodes under the enum, so the case variants
+    and the accepted composite halves go into it; the clients and the service accept them after
+    the reply instead (below).
+    """
     _assert_vocabulary_reached_the_model(term_names)
 
-    TermEnum = enum.Enum("TermEnum", {f"term_{i}": name for i, name in enumerate(term_names)})
-
     # A reply that began the category with the other case of its first letter ("Keramika")
-    # failed validation, and its line was lost. llm_run.build_schema puts these variants into
-    # the enum it decodes under (issue #2, 2026-10-13); here they are accepted after the
-    # reply instead, so the schema sent to OpenRouter and Ollama stays the label enum rather
-    # than twice its size. A backend that decodes strictly under that enum can still be
-    # forced into a capitalised label. The accepted halves of composites are mapped back the
-    # same way (issue #2, Option 2).
+    # failed validation, and its line was lost. llm_run decodes under an enum that holds these
+    # variants (issue #2, 2026-10-13: a model that began a category with a capital letter could
+    # only finish it as a label spelt that way, `artefakt` as `Artemísion`); here they are
+    # accepted after the reply instead, so the schema sent to OpenRouter and Ollama stays the
+    # label enum rather than twice its size. The accepted halves of composites are mapped back
+    # the same way (issue #2, Option 2): `jímka` is recorded as `jáma odpadní/jímka`.
     variants = {**composite_half_variants(term_names, halves), **first_letter_variants(term_names)}
+    offered = [*term_names, *variants] if variants_in_enum else list(term_names)
+    TermEnum = enum.Enum("TermEnum", {f"term_{i}": name for i, name in enumerate(offered)})
+
+    def spelling(value: Any) -> Any:
+        return variants.get(value, value) if isinstance(value, str) else value
 
     class ConstrainedEnrichment(BaseModel):
         extracted_keywords_cs: List[str] = Field(
@@ -652,7 +695,7 @@ def build_schema(term_names: List[str], halves: Optional[Dict[str, str]] = None)
         )
         teater_category: TermEnum = Field(
             ...,
-            description="The single most relevant category from the thematic vocabulary.",
+            description="The most relevant category from the thematic vocabulary.",
         )
         confidence_score: float = Field(
             ...,
@@ -671,12 +714,65 @@ def build_schema(term_names: List[str], halves: Optional[Dict[str, str]] = None)
         @field_validator("teater_category", mode="before")
         @classmethod
         def _vocabulary_spelling(cls, value: Any) -> Any:
-            return variants.get(value, value) if isinstance(value, str) else value
+            return spelling(value)
 
         def category_name(self) -> str:
-            return self.teater_category.value
+            return spelling(self.teater_category.value)
 
-    return ConstrainedEnrichment
+        def category_names(self) -> List[str]:
+            """The terms the model named, the most relevant first, each once."""
+            return [self.category_name()]
+
+    if terms_per_line <= 1:
+        return ConstrainedEnrichment
+
+    class RankedEnrichment(ConstrainedEnrichment):
+        # Required in the schema a decoder follows, so a guided model always writes the list;
+        # [] when a reply leaves it out, since a missing list names no further term and is no
+        # reason to fail the line (json_object mode sends no schema at all).
+        model_config = ConfigDict(json_schema_extra=_require_further_terms)
+
+        additional_categories: List[TermEnum] = Field(
+            default_factory=list,
+            max_length=terms_per_line - 1,
+            description=(
+                f"Up to {terms_per_line - 1} more vocabulary entries the marked line itself also "
+                "supports, the more relevant first; [] when no other entry applies, and [] when "
+                "teater_category is 'Nerelevantní (meta-text)'. Never teater_category again, never "
+                "'Nerelevantní (meta-text)', never another spelling, word order, or a broader or "
+                "narrower form of an entry already given."
+            ),
+        )
+
+        @field_validator("additional_categories", mode="before")
+        @classmethod
+        def _vocabulary_spellings(cls, value: Any, info: ValidationInfo) -> Any:
+            """The vocabulary's spellings, without what names no further term: a repeat of
+            ``teater_category`` or of an entry before it, and the meta-text label. Only then is
+            the length checked, so more distinct terms than asked for still fail the line."""
+            if not isinstance(value, list):
+                return value
+            first = info.data.get("teater_category")
+            first = spelling(getattr(first, "value", first))
+            seen: List[Any] = []
+            for item in value:
+                name = spelling(item)
+                if name != first and name != META_TERM and name not in seen:
+                    seen.append(name)
+            return seen
+
+        def category_names(self) -> List[str]:
+            first = self.category_name()
+            if first == META_TERM:
+                return [first]
+            names = [first]
+            for term in self.additional_categories:
+                name = spelling(term.value)
+                if name not in names and name != META_TERM:
+                    names.append(name)
+            return names
+
+    return RankedEnrichment
 
 
 def excluded_prompt_themes(vocab_mgr: Any) -> Set[str]:
@@ -859,24 +955,58 @@ def attach_category_ids(
     strip_map: Dict[str, str],
     emit_ids: bool = True,
 ) -> None:
-    """The post-inference pass — ``llm_run._attach_category_ids``, duplicated (that module
-    imports torch). Mutates each result's ``enrichment`` in place, in both modes.
+    """The post-inference pass of every path (``llm_run._attach_category_ids`` calls it).
+    Mutates each result's ``enrichment`` in place, in both modes.
 
     ``teater_category_ids`` is looked up under the label the model selected, which may carry
     a qualifier; the label is then rewritten to its bare form, so a qualifier never leaves
     this stage. A source label that carries brackets of its own (``"GPS (navigační systém)"``)
     is not in ``strip_map`` and stays as it is. ``emit_ids=False`` is ``EMIT_CATEGORY_IDS=false``.
+
+    The further terms (``additional_categories``, atrium-keyword-extract#2) get the same
+    treatment, in order, with ``additional_category_ids`` one list per term. A further term that
+    stands for exactly the records of a term before it is the same concept under another label,
+    and goes; one whose bare label is a term's before it (two qualified labels of one spelling)
+    adds its records to that term, so no label repeats and no record is lost.
     """
     for record in results:
         enrichment = record.get("enrichment")
         if not isinstance(enrichment, dict):
             continue
         category = enrichment.get("teater_category", "")
+        first_ids = list(id_lookup.get(category, []))
         if emit_ids:
-            enrichment["teater_category_ids"] = id_lookup.get(category, [])
+            enrichment["teater_category_ids"] = first_ids
         bare = strip_map.get(category)
         if bare is not None:
             enrichment["teater_category"] = bare
+        further = enrichment.get("additional_categories")
+        if not isinstance(further, list):
+            continue
+        labels = [enrichment.get("teater_category", "")]
+        id_lists = [first_ids]
+        for term in further:
+            ids = list(id_lookup.get(term, []))
+            key = _record_key(ids)
+            if key and any(key == _record_key(earlier) for earlier in id_lists):
+                continue
+            label = strip_map.get(term, term)
+            if label in labels:
+                merged = id_lists[labels.index(label)]
+                merged.extend(ref for ref in ids if ref not in merged)
+                continue
+            labels.append(label)
+            id_lists.append(ids)
+        enrichment["additional_categories"] = labels[1:]
+        if emit_ids:
+            enrichment["additional_category_ids"] = id_lists[1:]
+
+
+def _record_key(ids: IdList) -> frozenset:
+    """The records a term stands for, as a set of ``(source, id)``; empty when it has none."""
+    return frozenset(
+        (ref.get("source"), ref.get("id")) for ref in ids if isinstance(ref, dict) and ref.get("id")
+    )
 
 
 _DOC_SYSTEM_HEADER = (
@@ -937,6 +1067,26 @@ _DOC_SYSTEM_HEADER = (
     "THEMATIC VOCABULARY:\n"
 )
 
+#: The field the document header names when an item may carry further terms (#2), placed after
+#: the confidence_score bullet. ``{max_additional}`` becomes ``TERMS_PER_LINE - 1``.
+_DOC_FURTHER_TERMS = (
+    "  - additional_categories: a JSON ARRAY of at most {max_additional} other entries of the "
+    "THEMATIC VOCABULARY list that the passage also supports, copied as teater_category is, the "
+    "more relevant first; [] when no other entry applies. Never teater_category again, never "
+    "'Nerelevantní (meta-text)', and never the same term in another spelling or word order, or "
+    "a broader or narrower form of an entry already given.\n"
+)
+_DOC_CONFIDENCE_BULLET = "  - confidence_score: a number between 0.0 and 1.0.\n"
+
+
+def document_system_header(terms_per_line: int = 1) -> str:
+    """The document-mode instruction header; above one term an item, it names
+    ``additional_categories`` too (atrium-keyword-extract#2)."""
+    if terms_per_line <= 1:
+        return _DOC_SYSTEM_HEADER
+    bullet = _DOC_FURTHER_TERMS.replace("{max_additional}", str(terms_per_line - 1))
+    return _DOC_SYSTEM_HEADER.replace(_DOC_CONFIDENCE_BULLET, _DOC_CONFIDENCE_BULLET + bullet, 1)
+
 
 #: The document-level counterpart of the template's `examples` block.
 #:
@@ -974,10 +1124,14 @@ _DOC_EXAMPLES_FOOTER = (
 )
 
 
-def build_document_schema(term_names: List[str], halves: Optional[Dict[str, str]] = None) -> type:
+def build_document_schema(
+    term_names: List[str], halves: Optional[Dict[str, str]] = None, terms_per_line: int = 1
+) -> type:
     """Whole-document variant of build_schema(): a wrapper model holding a
     list of located enrichment items, instead of one object per target line.
-    Used by run_document_level() for BACKEND=openrouter/ollama .md input."""
+    Used by run_document_level() for BACKEND=openrouter/ollama .md input. With
+    ``terms_per_line`` above 1 an item carries up to ``terms_per_line - 1`` further terms in
+    ``additional_categories``, as a line does (atrium-keyword-extract#2)."""
     _assert_vocabulary_reached_the_model(term_names)
 
     TermEnum = enum.Enum("TermEnum", {f"term_{i}": name for i, name in enumerate(term_names)})
@@ -999,15 +1153,43 @@ def build_document_schema(term_names: List[str], halves: Optional[Dict[str, str]
         extracted_keywords_en: List[str] = Field(default_factory=list)
         teater_category: TermEnum = Field(
             ...,
-            description="The single most relevant category from the thematic vocabulary.",
+            description="The most relevant category from the thematic vocabulary.",
         )
         confidence_score: float = Field(..., ge=0.0, le=1.0)
 
         def category_name(self) -> str:
             return self.teater_category.value
 
+        def category_names(self) -> List[str]:
+            return [self.category_name()]
+
+    Item: type = LocatedEnrichment
+    if terms_per_line > 1:
+
+        class RankedLocatedEnrichment(LocatedEnrichment):
+            additional_categories: List[TermEnum] = Field(
+                default_factory=list,
+                max_length=terms_per_line - 1,
+                description=(
+                    f"Up to {terms_per_line - 1} more vocabulary entries the passage also "
+                    "supports, the more relevant first; [] when none applies."
+                ),
+            )
+
+            def category_names(self) -> List[str]:
+                first = self.category_name()
+                if first == META_TERM:
+                    return [first]
+                names = [first]
+                for term in self.additional_categories:
+                    if term.value not in names and term.value != META_TERM:
+                        names.append(term.value)
+                return names
+
+        Item = RankedLocatedEnrichment
+
     class DocumentEnrichment(BaseModel):
-        items: List[LocatedEnrichment] = Field(default_factory=list)
+        items: List[Item] = Field(default_factory=list)  # type: ignore[valid-type]
 
     #: The enum's values, hung on the class so _repair_document_response() can resolve a
     #: near-miss category without reaching back into pydantic's internals. Assigned after
@@ -1015,6 +1197,8 @@ def build_document_schema(term_names: List[str], halves: Optional[Dict[str, str]
     DocumentEnrichment.allowed_terms = tuple(term_names)
     #: The accepted halves of composites, for _term_resolver (issue #2, Option 2).
     DocumentEnrichment.half_terms = composite_half_variants(term_names, halves)
+    #: How many terms an item may carry, for _repair_document_response (#2).
+    DocumentEnrichment.terms_per_line = terms_per_line
     return DocumentEnrichment
 
 
@@ -1031,7 +1215,7 @@ def build_document_system_prompt(
     config = prompt_config or {}
     terms = prompt_template.vocabulary_terms(vocab_data, excluded_themes)
     prompt, surviving = _fit_vocab_prompt(
-        _DOC_SYSTEM_HEADER,
+        document_system_header(prompt_template.resolve_terms_per_line(config)),
         terms,
         max_tokens,
         skip_truncation,
@@ -1678,6 +1862,30 @@ def _term_resolver(model: type) -> Callable[[Any], Optional[str]]:
     return resolve
 
 
+def _resolve_further_terms(
+    value: Any, resolve: Callable[[Any], Optional[str]], terms_per_line: int
+) -> Tuple[List[str], List[str]]:
+    """An item's ``additional_categories`` resolved as ``teater_category`` is, and what could not
+    be kept: a term outside the vocabulary, or more terms than ``terms_per_line - 1``."""
+    if value is None:
+        return [], []
+    if not isinstance(value, list):
+        value = [value]
+    kept: List[str] = []
+    problems: List[str] = []
+    for raw in value:
+        term = resolve(raw)
+        if term is None:
+            problems.append(f"additional_categories {raw!r} is not in the vocabulary")
+        elif term not in kept:
+            kept.append(term)
+    limit = max(terms_per_line - 1, 0)
+    if len(kept) > limit:
+        problems.append(f"{len(kept)} further terms, at most {limit}")
+        kept = kept[:limit]
+    return kept, problems
+
+
 def _repair_document_response(result_json: str, model: type, file_id: str) -> Tuple[Any, List[str]]:
     """Coerce a near-miss document-level reply into the schema, or raise.
 
@@ -1724,6 +1932,14 @@ def _repair_document_response(result_json: str, model: type, file_id: str) -> Tu
 
         fixed = dict(item)
         fixed["teater_category"] = category
+        if "additional_categories" in item:
+            further, problems = _resolve_further_terms(
+                item.get("additional_categories"), resolve, getattr(model, "terms_per_line", 1)
+            )
+            fixed["additional_categories"] = further
+            # A further term the vocabulary does not have, or one over the limit, is part of the
+            # answer that cannot be kept: the item stays, and the document fails (D13).
+            dropped.extend(f"item {index}: {problem}" for problem in problems)
         fixed["page"] = _as_page_label(item.get("page"))
         fixed["extracted_keywords_cs"] = _as_keyword_list(item.get("extracted_keywords_cs"))
         fixed["extracted_keywords_en"] = _as_keyword_list(item.get("extracted_keywords_en"))
@@ -1845,11 +2061,7 @@ def run_document_level(
 
     enriched: List[dict] = []
     for item in semantic_data.items:
-        dump_data = item.model_dump()
-        dump_data["teater_category"] = item.category_name()
-        if dump_data["teater_category"] == META_TERM:
-            dump_data["extracted_keywords_cs"] = []
-            dump_data["extracted_keywords_en"] = []
+        dump_data = answer_dump(item)
         enriched.append(
             {
                 "file_id": file_id,
@@ -1960,7 +2172,7 @@ def enrich_rows(
                     "role": "user",
                     "content": (
                         f"DOCUMENT CONTEXT:\n{context_chunk}\n\n"
-                        "Task: Extract keywords and determine the TEATER category "
+                        "Task: Extract keywords and determine the TEATER category or categories "
                         "ONLY for the line marked inside <target_line>."
                     ),
                 },
