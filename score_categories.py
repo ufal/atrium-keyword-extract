@@ -23,10 +23,14 @@ per run, what a reviewer otherwise counts by hand:
 * **ranked gold** — against the annotation format agreed on 2026-11-09 (a line's
   `is_vocab_term_present` and up to three `term_extracted_1..3`, the most important first;
   `--gold FILE`, keyed by `file_id`, `page`, `line`): whether the run calls the line content
-  when a term applies, whether its first term is the gold first term, whether any of its terms
-  (`teater_category`, then `additional_categories` with `TERMS_PER_LINE` > 1) is a gold term, and
-  how often it misses the gold first term altogether (K4TEL, 2026-11-13: "how often the model
-  skips the important terms in the first place");
+  when a term applies; then, on the lines with a term, whether the run's top term (its
+  `teater_category`, the one the record keeps) is one of the gold terms, and whether any of its
+  terms (with `additional_categories`, `TERMS_PER_LINE` > 1) is. These two are the measures: the
+  gold terms count alike, since several often fit a line equally and the annotator's order among
+  them is not a ranking (David Spáčil, 2026-12-04). The gold order gives two secondary columns:
+  whether the run's top term is the gold first term, and how often the run misses the gold first
+  term altogether (K4TEL, 2026-11-13: "how often the model skips the important terms in the
+  first place");
 * **before/after** — a run named `KW_PER_DOC_LLM_R<n>_<model>` against `KW_PER_DOC_LLM_<model>`.
 
     python3 score_categories.py                         # every data_samples/KW_PER_DOC_LLM_* run
@@ -329,6 +333,9 @@ def ranked_row(run: Run, gold: Dict[Key, RankedGold]) -> Dict[str, Any]:
     with_terms = [key for key in keys if gold[key].present and gold[key].terms]
     predicted = {key: run.picks[key].terms() for key in keys}
     presence = sum(bool(predicted[key]) == gold[key].present for key in keys)
+    top_in_gold = sum(
+        bool(predicted[key]) and predicted[key][0] in gold[key].terms for key in with_terms
+    )
     first_hit = sum(
         bool(predicted[key]) and predicted[key][0] == gold[key].terms[0] for key in with_terms
     )
@@ -341,8 +348,9 @@ def ranked_row(run: Run, gold: Dict[Key, RankedGold]) -> Dict[str, Any]:
         "answered": len(keys),
         "with_terms": len(with_terms),
         "presence_accuracy": _share(presence, len(keys)),
-        "first_term_hit": _share(first_hit, len(with_terms)),
+        "top_term_in_gold": _share(top_in_gold, len(with_terms)),
         "any_term_overlap": _share(overlap, len(with_terms)),
+        "first_term_hit": _share(first_hit, len(with_terms)),
         "first_term_missed": _share(first_missed, len(with_terms)),
         "terms_per_content_line": round(sum(named) / len(named), 2) if named else "",
     }
@@ -478,8 +486,9 @@ RANKED_COLUMNS = [
     "answered",
     "with_terms",
     "presence_accuracy",
-    "first_term_hit",
+    "top_term_in_gold",
     "any_term_overlap",
+    "first_term_hit",
     "first_term_missed",
     "terms_per_content_line",
 ]
@@ -549,8 +558,10 @@ def report_markdown(
             "",
             f"{ranked[0]['gold_lines']} lines annotated with `{GOLD_PRESENT}` and up to three terms. "
             "`presence_accuracy`: the run calls a line content exactly when a term applies. On the lines "
-            "with a term: `first_term_hit`, its first term is the gold first; `any_term_overlap`, one of its "
-            "terms is a gold term; `first_term_missed`, the gold first term is none of its terms.",
+            "with a term, the measures: `top_term_in_gold`, the run's top term (the record's) is a gold term; "
+            "`any_term_overlap`, one of its terms is. The gold terms count alike: several often fit a line "
+            "equally, so their order is not a ranking. Secondary, from that order: `first_term_hit`, the "
+            "run's top term is the gold first; `first_term_missed`, the gold first is none of its terms.",
             "",
             _md_table(ranked, RANKED_COLUMNS),
         ]
