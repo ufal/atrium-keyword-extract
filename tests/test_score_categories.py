@@ -283,11 +283,46 @@ def test_a_run_is_scored_on_its_first_term_and_all_its_terms(tmp_path):
     (row,) = result["ranked"]
     assert (row["gold_lines"], row["answered"], row["with_terms"]) == (4, 4, 3)
     assert row["presence_accuracy"] == 1.0
+    assert row["top_term_in_gold"] == round(2 / 3, 3), "lines 1 and 2 put a gold term first"
     assert row["first_term_hit"] == round(1 / 3, 3), "only line 2 names the gold first term first"
     assert row["any_term_overlap"] == round(2 / 3, 3), "lines 1 and 2 name a gold term"
     assert row["first_term_missed"] == round(1 / 3, 3), "line 3 names no gold first term at all"
     assert row["terms_per_content_line"] == round(4 / 3, 2)
     assert "## Ranked gold" in result["report"] and "Hrob" not in result["report"]
+
+
+def test_the_gold_terms_count_alike_and_their_order_is_secondary(tmp_path):
+    """Several terms often fit a line equally, so the annotator's first is not the best one
+    (David Spáčil, 2026-12-04): a top term that is the gold second scores as fully as the gold
+    first in the measures, and only the order-based columns tell them apart."""
+    gold_file = _ranked_gold(
+        tmp_path / "gold.csv",
+        [
+            {
+                "file_id": "CTX1",
+                "page": 1,
+                "line": 1,
+                sc.GOLD_PRESENT: "true",
+                "term_extracted_1": "hrob",
+                "term_extracted_2": "nádoba",
+            }
+        ],
+    )
+    _workbook(tmp_path / "wb.csv", [])
+    second = _run(tmp_path, "KW_PER_DOC_LLM_second", [_record(1, "nádoba")])
+    later = _record(1, "kostel")
+    later["enrichment"]["additional_categories"] = ["hrob"]
+    behind = _run(tmp_path, "KW_PER_DOC_LLM_behind", [later])
+    result = sc.score([second, behind], tmp_path / "wb.csv", CONFIG, gold_file=gold_file)
+    rows = {row["run"]: row for row in result["ranked"]}
+    assert rows["KW_PER_DOC_LLM_second"]["top_term_in_gold"] == 1.0
+    assert rows["KW_PER_DOC_LLM_second"]["first_term_hit"] == 0.0
+    assert rows["KW_PER_DOC_LLM_behind"]["top_term_in_gold"] == 0.0, "its top term is no gold term"
+    assert rows["KW_PER_DOC_LLM_behind"]["any_term_overlap"] == 1.0
+    columns = sc.RANKED_COLUMNS
+    assert columns.index("top_term_in_gold") < columns.index("first_term_hit")
+    assert columns.index("any_term_overlap") < columns.index("first_term_missed")
+    assert "Secondary" in result["report"]
 
 
 def test_without_a_ranked_gold_nothing_is_scored_against_it(toy):

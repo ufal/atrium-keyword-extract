@@ -270,9 +270,12 @@ service writes keeps one term per line: this is the research path only.
 
 `score_categories.py --gold FILE` scores the runs against the annotation format of 9 November
 (`file_id`, `page`, `line`, `is_vocab_term_present`, `term_extracted_1..3`): `ranked_scores.csv` and
-a section of `report.md` give, per run, whether a line is called content when a term applies, the
-first term's hit rate, any overlap, and how often the gold first term is missed altogether. The gold
-file holds AMČR text and stays on the cluster (atrium-project#16); the report never copies a line.
+a section of `report.md` give, per run, whether a line is called content when a term applies, and
+on the lines with a term, whether the run's top term (the record's) is a gold term and whether any
+of its terms is. The gold terms count alike: several often fit a line equally, so the annotator's
+order is not a ranking (David Spáčil, 4 December). The order gives two secondary columns: the top
+term is the gold first, and the gold first is missed altogether. The gold file holds AMČR text and
+stays on the cluster (atrium-project#16); the report never copies a line.
 
 ### `teater_category_ids` — the id passthrough
 
