@@ -1636,3 +1636,37 @@ Documentation only; no code, test or configuration change.
   (`tests/test_vocab_release_stamp.py`); the vocabularies are unchanged.
 * **Checks:** `check_version.py --tag v2.0.2-beta --require-tag` passes; the fast suite passes.
 * **Not pushed.**
+
+## 2026-12-04 — #2: several vocabulary terms a line, the standard; the comparison tooling to `research`
+
+* **Asked (the user, 12-04):** one term per text line was the wrong requirement; several terms a line become the
+  standard of the LLM-based controlled kind, 3 by default and at most 5, in the record too, with a prompt that forbids
+  twins. motyc the same day (#2, `7411504181`): experiments and their flags stay off the main line, which carries
+  durable decisions only; so #2's comparison tooling moves to the `research` branch (the user, `7411736657`).
+* **Changed:**
+  * `prompt_template.py`: `DEFAULT_TERMS_PER_LINE = 3` (also for a config without the key), `MAX_TERMS_PER_LINE = 5`;
+    the examples' `{additional_categories}` lines. `llm_config.txt`: `TERMS_PER_LINE=3`. `prompts/system_prompt.txt`:
+    `task.select` without SINGLE; `rule.ranked_terms` with the twin rule and `[]` on meta-text; the committed sheets and
+    `output_template.json` follow.
+  * `llm_client_shared.py`, one copy for every path: `build_schema(…, terms_per_line, variants_in_enum)` with
+    `additional_categories` (required in the decoder's schema, `[]` when a reply leaves it out; repeats and the
+    meta-text label dropped before the count); `answer_dump()` (from `llm_utils.py`) with the meta-text rule;
+    `attach_category_ids()` with `additional_category_ids`, a same-records term dropped, a same-label term merged;
+    document mode (`build_document_schema`, `_resolve_further_terms`, `document_system_header`). `llm_run.py` keeps no
+    copy of its own (`build_schema`, `_first_letter_variants`, `_attach_category_ids` delegate).
+  * The D13 gap closed with it: the service and both clients rendered the ranked prompt but validated under a one-term
+    schema, so a further term would have been dropped. They now pass `terms_per_line`; `EnrichmentItem` declares the
+    two fields; `/info` and the service's paradata name `terms_per_line`; `service/openapi.json` re-exported.
+  * Removed (on the `research` branch, cut from `v2.0.2-beta`): `llm_run.py --vocab` with `VOCAB_VARIANTS` and
+    `vocab_variant_config`; `score_categories.py` and its tests; `vocab_review.py --dedup` and
+    `dedup_candidates.csv` (nine review sheets now).
+  * Re-vendored from the hub's pull request: `atrium_document.schema.json`, `atrium_rocrate.py`,
+    `tests/test_atrium_rocrate.py`. The workflow pins move to the hub's merge commit after it lands.
+  * Docs: README, `service/README.md`, `docs/how-it-works.md`, `docs/development.md`, both RUNBOOKs,
+    `tests/env_contract_data.py`; the CONTRIBUTING `v2.1.0-beta` row; `plans/2.plan.md` status.
+* **Tests:** `test_llm_client_shared.py` (the shared schema, the id pass, document mode; `llm_run` keeps no copy),
+  `test_service_document_json.py` (further terms in the answer, the record and the paradata; `/info`),
+  `test_prompt_template.py` (default 3, 1 to 5, the twin rule, the examples), `test_llm_run.py`,
+  `test_controlled_live.py` (the shape); the stub answers several terms. `data_samples/vocab/context_budget.csv`
+  regenerated (the longer prompt fits about 20 fewer terms at 8k and 32k).
+* **Not pushed.**

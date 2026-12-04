@@ -151,8 +151,12 @@ def test_the_default_render_is_the_prompt_the_pipeline_shipped_with():
     """Byte-for-byte against the wording that was hard-coded in llm_run.py before the
     template existed. Moving text into a file must not change what the model reads —
     otherwise every score before and after this refactor is incomparable. The three issue-#2
-    blocks (on by default) are switched off here, so the committed runs stay reproducible."""
-    preamble, footer = pt.render({flag: "false" for flag in _ISSUE2_FLAGS})
+    blocks (on by default) are switched off here, and one term a line is asked for, so the
+    committed runs stay reproducible. One sentence did change on purpose: `task.select` no longer
+    says SINGLE, since several terms a line are the standard (#2, 2026-12-04)."""
+    preamble, footer = pt.render(
+        {**{flag: "false" for flag in _ISSUE2_FLAGS}, pt.TERMS_PER_LINE_FLAG: "1"}
+    )
     assert preamble == (
         "You are an expert archaeological data extractor. "
         "Analyze the MARKED LINE enclosed in <target_line> ... </target_line> "
@@ -161,7 +165,7 @@ def test_the_default_render_is_the_prompt_the_pipeline_shipped_with():
         "from the marked line. "
         "Do NOT extract names of researchers, dates, conjunctions, or "
         "administrative words.\n"
-        "2. Select the SINGLE most relevant category from the thematic vocabulary "
+        "2. Select the most relevant category from the thematic vocabulary "
         "list below.\n"
         "CRITICAL: If the marked line is purely administrative, a table of contents, "
         "a generic heading (e.g. page numbers, titles, author names, 'Práce:', "
@@ -351,22 +355,37 @@ def test_output_template_fields_match_the_documented_field_list():
         assert set(record["enrichment"]) == documented
 
 
-def test_output_template_matches_the_schema_the_model_is_given():
-    """The four fields `build_schema` declares must be exactly the four the template
-    says the model returns — `teater_category_ids` is the one addition, attached after
-    inference rather than generated."""
-    src = (REPO_ROOT / "llm_run.py").read_text(encoding="utf-8")
-    model_fields = {
-        "extracted_keywords_cs",
-        "extracted_keywords_en",
-        "teater_category",
-        "confidence_score",
-    }
-    for field in model_fields:
-        assert f"{field}: " in src, f"{field} is not declared in build_schema"
+#: What the model returns at more than one term a line (llm_client_shared.build_schema), and what
+#: is attached after inference (llm_client_shared.attach_category_ids).
+_MODEL_FIELDS = {
+    "extracted_keywords_cs",
+    "extracted_keywords_en",
+    "teater_category",
+    "additional_categories",
+    "confidence_score",
+}
+_ATTACHED_FIELDS = {"teater_category_ids", "additional_category_ids"}
 
-    documented = set(pt.output_record_fields())
-    assert documented == model_fields | {"teater_category_ids"}
+
+def test_output_template_matches_the_schema_the_model_is_given():
+    """The fields `build_schema` declares (llm_client_shared.py, one copy for every path) must be
+    exactly the ones the template says the model returns; the id lists are the additions,
+    attached after inference rather than generated. Read from the source: this file also runs in
+    the vocabulary-drift lane, which installs no pydantic."""
+    import re
+
+    src = (REPO_ROOT / "llm_client_shared.py").read_text(encoding="utf-8")
+
+    def declared(field):
+        return re.search(rf"^\s+{field}: ", src, re.MULTILINE) is not None
+
+    assert all(declared(f) for f in _MODEL_FIELDS), sorted(
+        f for f in _MODEL_FIELDS if not declared(f)
+    )
+    assert not any(declared(f) for f in _ATTACHED_FIELDS), (
+        "the id lists are attached, not generated"
+    )
+    assert set(pt.output_record_fields()) == _MODEL_FIELDS | _ATTACHED_FIELDS
 
 
 def test_the_prompt_examples_agree_with_the_output_template():
@@ -377,7 +396,7 @@ def test_the_prompt_examples_agree_with_the_output_template():
     example_blocks = [b for b in footer.split("Correct output:\n")[1:]]
     assert len(example_blocks) >= 2
 
-    model_fields = set(pt.output_record_fields()) - {"teater_category_ids"}
+    model_fields = set(pt.output_record_fields()) - _ATTACHED_FIELDS
     for block in example_blocks:
         obj = json.loads(block[block.index("{") : block.index("}") + 1])
         assert set(obj) == model_fields, f"prompt example fields {set(obj)} != {model_fields}"
@@ -801,24 +820,60 @@ def test_the_issue2_blocks_sit_before_the_vocabulary_and_render_by_default():
 # ── ranked terms (atrium-keyword-extract#2, 2026-11-13) ─────────────────────────────────
 
 
-def test_one_term_per_line_is_the_default_and_renders_no_ranked_block():
-    assert pt.resolve_terms_per_line({}) == 1
-    assert pt.RANKED_TERMS_BLOCK not in pt.selected_blocks(_blocks(), {})
-    preamble, _ = pt.render({})
-    assert "additional_categories" not in preamble
+def test_three_terms_a_line_are_the_default_and_render_the_ranked_block():
+    """Several terms a line are the standard (atrium-keyword-extract#2, 2026-12-04): three by
+    default, also for a config without the key, and the shipped config says so."""
+    assert pt.resolve_terms_per_line({}) == pt.resolve_terms_per_line(None) == 3
+    assert pt.RANKED_TERMS_BLOCK in pt.selected_blocks(_blocks(), {})
+    shipped = (REPO_ROOT / "llm_config.txt").read_text(encoding="utf-8")
+    assert "\nTERMS_PER_LINE=3\n" in shipped
 
 
-@pytest.mark.parametrize("n", [2, 3])
+def test_one_term_a_line_renders_no_ranked_block_and_no_further_terms():
+    config = {pt.TERMS_PER_LINE_FLAG: "1"}
+    assert pt.RANKED_TERMS_BLOCK not in pt.selected_blocks(_blocks(), config)
+    preamble, footer = pt.render(config)
+    assert "additional_categories" not in preamble + footer
+    assert (
+        pt.EXAMPLE_TERMS_PLACEHOLDER not in footer and pt.EXAMPLE_NO_TERMS_PLACEHOLDER not in footer
+    )
+
+
+@pytest.mark.parametrize("n", [2, 3, 5])
 def test_ranked_terms_render_before_the_vocabulary_with_their_number(n):
     config = {pt.TERMS_PER_LINE_FLAG: str(n)}
     names = pt.selected_blocks(_blocks(), config)
     assert pt.RANKED_TERMS_BLOCK in names
     assert names.index(pt.RANKED_TERMS_BLOCK) < names.index(pt.VOCABULARY_ANCHOR)
-    preamble, _ = pt.render(config)
-    assert f"up to {n - 1} more entries" in preamble and pt.RANKED_TERMS_PLACEHOLDER not in preamble
+    preamble, footer = pt.render(config)
+    assert f"the more relevant first, at most {n - 1}." in preamble
+    assert pt.RANKED_TERMS_PLACEHOLDER not in preamble
+    examples = [
+        json.loads(b[b.index("{") : b.index("}") + 1])
+        for b in footer.split("Correct output:\n")[1:]
+    ]
+    assert examples[0]["additional_categories"] == list(pt.EXAMPLE_ADDITIONAL_TERMS[: n - 1])
+    assert examples[1]["additional_categories"] == []
 
 
-@pytest.mark.parametrize("value", ["0", "4", "two", ""])
-def test_a_terms_per_line_outside_one_to_three_is_an_error(value):
+def test_the_ranked_rule_forbids_twins_and_further_terms_on_meta_text():
+    """The user's decision of 2026-12-04: another spelling, word order or a broader or narrower
+    form of a term already given is not a further term; a meta-text line has none."""
+    preamble, _ = pt.render({})
+    rule = _blocks()[pt.RANKED_TERMS_BLOCK]
+    assert "twin" in rule and "word order" in rule and "broader or narrower" in rule
+    assert "'hrob skříňkový' and 'skříňkový hrob' are one term" in preamble
+    assert "always when teater_category is 'Nerelevantní (meta-text)'" in rule
+
+
+def test_the_example_further_terms_are_vocabulary_labels():
+    vocab = json.loads(pt.DEFAULT_VOCAB.read_text(encoding="utf-8"))
+    labels = {term["cs"] for term in pt.vocabulary_terms(vocab, None)}
+    assert set(pt.EXAMPLE_ADDITIONAL_TERMS) <= labels
+    assert len(pt.EXAMPLE_ADDITIONAL_TERMS) >= 2
+
+
+@pytest.mark.parametrize("value", ["0", "6", "two", ""])
+def test_a_terms_per_line_outside_one_to_five_is_an_error(value):
     with pytest.raises(pt.TemplateError, match="TERMS_PER_LINE"):
         pt.resolve_terms_per_line({pt.TERMS_PER_LINE_FLAG: value})

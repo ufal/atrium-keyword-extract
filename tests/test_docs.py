@@ -200,6 +200,6 @@ def test_the_vocabulary_runbook_lists_every_review_sheet_flag():
         for option in action.option_strings
         if option.startswith("--") and option not in plumbing
     ]
-    assert len(sheet_flags) == 10, f"{len(sheet_flags)} sheets now — the runbook says ten"
+    assert len(sheet_flags) == 9, f"{len(sheet_flags)} sheets now — the runbook says nine"
     missing = sorted(f for f in sheet_flags if f not in doc)
     assert not missing, f"data_samples/vocab/RUNBOOK.md does not document {missing}"

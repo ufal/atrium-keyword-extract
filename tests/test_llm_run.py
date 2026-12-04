@@ -105,7 +105,7 @@ def test_one_term_per_line_has_no_additional_categories():
 
 
 def test_ranked_terms_keep_the_most_important_first_and_each_once():
-    """atrium-keyword-extract#2 (2026-11-13): up to three terms per line, the most important first."""
+    """atrium-keyword-extract#2: several terms a line, the most relevant first (3 by default, at most 5)."""
     Model = llm_run.build_schema(["kostel", "hrad", "věž"], terms_per_line=3)
     inst = Model(
         extracted_keywords_cs=["věž"],
@@ -121,17 +121,29 @@ def test_ranked_terms_keep_the_most_important_first_and_each_once():
 
 
 def test_ranked_terms_are_capped_and_never_add_the_meta_term():
+    """More distinct further terms than asked for fail the line; a repeat, including one in the
+    other case of its first letter, names no further term and is dropped before the count."""
     from pydantic import ValidationError
 
-    Model = llm_run.build_schema(["kostel", "hrad", "Nerelevantní (meta-text)"], terms_per_line=2)
+    Model = llm_run.build_schema(
+        ["kostel", "hrad", "věž", "Nerelevantní (meta-text)"], terms_per_line=2
+    )
     with pytest.raises(ValidationError):
         Model(
             extracted_keywords_cs=[],
             extracted_keywords_en=[],
             teater_category="hrad",
-            additional_categories=["kostel", "kostel"],
+            additional_categories=["kostel", "věž"],
             confidence_score=0.5,
         )
+    repeated = Model(
+        extracted_keywords_cs=[],
+        extracted_keywords_en=[],
+        teater_category="hrad",
+        additional_categories=["kostel", "Kostel", "hrad"],
+        confidence_score=0.5,
+    )
+    assert repeated.category_names() == ["hrad", "kostel"]
     inst = Model(
         extracted_keywords_cs=[],
         extracted_keywords_en=[],
@@ -159,24 +171,6 @@ def test_the_ranked_terms_get_their_ids_and_bare_labels():
     enrichment = records[0]["enrichment"]
     assert enrichment["additional_categories"] == ["zámek", "věž"]
     assert enrichment["additional_category_ids"] == [[{"source": "amcr", "id": "Z1"}], []]
-
-
-def test_a_vocabulary_variant_sets_its_file_its_own_output_and_says_so():
-    from vocab_manager import VOCAB_VARIANTS, vocab_variant_config
-
-    config = vocab_variant_config(
-        {"OUTPUT_DIR": "data_samples/KW_PER_DOC_LLM", "MODEL_KEY": "m"}, "amcr"
-    )
-    assert config["VOCAB_PATH"] == VOCAB_VARIANTS["amcr"] == "data_samples/vocab/amcr_nested.json"
-    assert (
-        config["OUTPUT_DIR"] == "data_samples/KW_PER_DOC_LLM_amcr"
-        and config["VOCAB_VARIANT"] == "amcr"
-    )
-    assert set(VOCAB_VARIANTS) == {"amcr", "teater", "union"}
-    for path in VOCAB_VARIANTS.values():
-        assert (llm_run.Path(__file__).resolve().parent.parent / path).is_file(), path
-    with pytest.raises(ValueError, match="unknown vocabulary variant"):
-        vocab_variant_config({}, "aat")
 
 
 def test_build_schema_rejects_unknown_category():

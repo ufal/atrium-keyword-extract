@@ -19,12 +19,12 @@ Three tools, in dependency order:
 | Tool               | Needs network      | Needs the document corpus | Writes                                        |
 |--------------------|--------------------|---------------------------|-----------------------------------------------|
 | `vocab_build.py`   | only for a harvest | no                        | the 14 vocabulary artifacts in this directory |
-| `vocab_review.py`  | no                 | no                        | 10 review sheets (corpus-independent)         |
+| `vocab_review.py`  | no                 | no                        | 9 review sheets (corpus-independent)          |
 | `corpus_review.py` | no                 | **yes**                   | 3 evidence sheets + `corpus_review.meta.json` |
 
 ### What is in this directory
 
-33 files, three kinds. Only the first kind is input; everything else is generated and is
+32 files, three kinds. Only the first kind is input; everything else is generated and is
 overwritten without warning by the command in its row.
 
 | Files                                                | Kind                                                                                                       | Written by                               |
@@ -35,15 +35,14 @@ overwritten without warning by the command in its row.
 | `{amcr,teater,union}_placement_audit.csv`            | one row per term: which rule placed it, and where                                                          | `vocab_build.py --from-flat`             |
 | `vocabulary.csv`                                     | the union as one flat spreadsheet, for reading outside the repo                                            | `vocab_build.py --from-flat`             |
 | `union.skos.ttl`                                     | the SKOS view: every harvested concept as `skos:Concept`, under the SOURCES' own URIs (5.2 MB)             | `vocab_build.py --from-flat --skos`      |
-| the 10 review sheets (§2)                            | evidence for an open question                                                                              | `vocab_review.py --all`                  |
+| the 9 review sheets (§2)                             | evidence for an open question                                                                              | `vocab_review.py --all`                  |
 | the 3 corpus sheets + `corpus_review.meta.json` (§3) | evidence from real report text                                                                             | `corpus_review.py --all`                 |
 | `6.*.decision-package.md`, `RUNBOOK.md`, `LICENSE`   | prose; `LICENSE` is the vocabularies' CC0                                                                  | hand-written                             |
 
 **`union_nested.json` is the one the pipeline reads** (`VOCAB_PATH` in `llm_config.txt`).
 The per-source `amcr_nested.json` / `teater_nested.json` are the same nesting applied to
-one source alone: what each contributes, and the vocabularies of the comparison runs of #2
-(`llm_run.py --vocab amcr|teater`, [prompts/RUNBOOK.md](../../prompts/RUNBOOK.md)). The pipeline
-never reads them.
+one source alone: what each contributes. The pipeline never reads them; the comparison runs of #2
+over them are on this repository's `research` branch.
 
 ---
 
@@ -103,7 +102,7 @@ counts and says so on exit. (It was not always: it used to run the legacy AMČR-
 against `union_nested.json` and save the result, which sent every term to `Other` and left
 the pipeline injecting an empty vocabulary. Looking at the vocabulary destroyed it.)
 
-## 2. `vocab_review.py` — the ten reviewer sheets
+## 2. `vocab_review.py` — the nine reviewer sheets
 
 Offline, pure, deterministic. Reads the committed `*_flat.json` plus the taxonomy
 config; writes only the CSVs below. Nothing here decides anything — each sheet ranks
@@ -111,7 +110,7 @@ and surfaces candidates for a human. The one sheet the pipeline reads,
 `composite_halves.csv`, ships its rule's verdicts until a reviewer's replace them.
 
 ```bash
-python3 vocab_review.py --all            # all ten
+python3 vocab_review.py --all            # all nine
 python3 vocab_review.py --collisions     # collision_review.csv        (M8/M13, @david-spacil)
 python3 vocab_review.py --composites     # composite_pairs.csv         (O1/F)
 python3 vocab_review.py --composite-halves  # composite_halves.csv   (#2, read by the LLM runs)
@@ -121,10 +120,9 @@ python3 vocab_review.py --reinstate      # reinstatement_preview.csv   (O3/O4 go
 python3 vocab_review.py --specificity    # specificity_pairs.csv       (D1/O2, @motyc)
 python3 vocab_review.py --budget         # context_budget.csv          (which models still fit)
 python3 vocab_review.py --census         # facet_census.csv            (A1-facets, @david-spacil)
-python3 vocab_review.py --dedup          # dedup_candidates.csv        (#2, @david-spacil)
 ```
 
-Two of the ten are **empty or near-empty on purpose** right now, and that is not a
+Two of the nine are **empty or near-empty on purpose** right now, and that is not a
 broken report: `teater_subbranch_impact.csv` decomposes *excluded* TEATER branches and
 M11 reinstated all of them, and `exclusion_impact.csv` is down to the 23 settled AMČR
 lists. Both come back the moment something is excluded again.
@@ -132,15 +130,6 @@ lists. Both come back the moment something is excluded again.
 Re-run after **any** taxonomy change, for the same reason as the artifacts:
 `tests/test_vocab_review.py::test_committed_review_sheets_match_a_fresh_generation`
 fails if a committed sheet no longer matches the config it claims to describe.
-
-Reading `dedup_candidates.csv` (#2, David Spáčil, 13 November): AMČR and TEATER terms that may be
-one concept, of three kinds. `word_order`: the same words in another order (`hrob skříňkový` /
-`skříňkový hrob`). `near_duplicate`: labels of several words whose words share their first four
-letters (`mladší paleolit` / `mladý paleolit`), or labels whose letters are 88 % alike (a typo, or a
-different term: `starší neolit` / `starší eneolit`). `compound_part`: an AMČR label of alternatives
-one of whose parts is a TEATER label (`zámek/zámeček/vila` / `zámek`). String evidence only: a
-synonym that shares no letters (`pohřeb kostrový` / `kostrový hrob`) is not found, and every row is
-a candidate for a reviewer's `same_as` link or merge, never a decision.
 
 Reading `collision_review.csv`: 308 rows / 135 groups on the current build, sorted by
 `dissimilarity` ascending. Check `aat_verdict` before spending time on a row —
@@ -282,7 +271,7 @@ $EDITOR data_samples/taxonomy_config.json    # 1. change teater_branch_map value
                                              #    declare any NEW facet with priority + in_prompt,
                                              #    and list it in tie_break
 python3 vocab_build.py --from-flat           # 2. rebuild
-python3 vocab_review.py --all                # 3. refresh all ten sheets
+python3 vocab_review.py --all                # 3. refresh all nine sheets
 python3 prompt_template.py --write           # 4. prompt_full.txt contains every term
 python3 -m pytest -q                         # 5. all gates
 ```
