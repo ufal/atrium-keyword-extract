@@ -40,6 +40,7 @@ def test_every_shipped_block_is_reachable():
         set(pt.REQUIRED_BLOCKS)
         | set(pt.BLOCK_FLAGS)
         | {b for b in pt.GEO_GUARDRAIL_BLOCKS.values() if b}
+        | {pt.RANKED_TERMS_BLOCK}
     )
     assert set(_blocks()) <= known, f"unreachable blocks: {set(_blocks()) - known}"
 
@@ -795,3 +796,29 @@ def test_the_issue2_blocks_sit_before_the_vocabulary_and_render_by_default():
         assert block in names and names.index(block) < anchor
     preamble, _footer = pt.render({})
     assert 'starting with "- "' in preamble and "confidence_score says" in preamble
+
+
+# ── ranked terms (atrium-keyword-extract#2, 2026-11-13) ─────────────────────────────────
+
+
+def test_one_term_per_line_is_the_default_and_renders_no_ranked_block():
+    assert pt.resolve_terms_per_line({}) == 1
+    assert pt.RANKED_TERMS_BLOCK not in pt.selected_blocks(_blocks(), {})
+    preamble, _ = pt.render({})
+    assert "additional_categories" not in preamble
+
+
+@pytest.mark.parametrize("n", [2, 3])
+def test_ranked_terms_render_before_the_vocabulary_with_their_number(n):
+    config = {pt.TERMS_PER_LINE_FLAG: str(n)}
+    names = pt.selected_blocks(_blocks(), config)
+    assert pt.RANKED_TERMS_BLOCK in names
+    assert names.index(pt.RANKED_TERMS_BLOCK) < names.index(pt.VOCABULARY_ANCHOR)
+    preamble, _ = pt.render(config)
+    assert f"up to {n - 1} more entries" in preamble and pt.RANKED_TERMS_PLACEHOLDER not in preamble
+
+
+@pytest.mark.parametrize("value", ["0", "4", "two", ""])
+def test_a_terms_per_line_outside_one_to_three_is_an_error(value):
+    with pytest.raises(pt.TemplateError, match="TERMS_PER_LINE"):
+        pt.resolve_terms_per_line({pt.TERMS_PER_LINE_FLAG: value})

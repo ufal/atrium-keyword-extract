@@ -118,30 +118,38 @@ def test_the_prompt_runbook_gates_each_block_by_its_real_flag():
             assert flag == "always", f"{block} always renders; the table says {flag!r}"
         elif block in pt.GEO_GUARDRAIL_BLOCKS.values():
             assert flag == pt.GEO_GUARDRAIL_FLAG
+        elif block == pt.RANKED_TERMS_BLOCK:
+            assert flag == pt.TERMS_PER_LINE_FLAG, f"{block} renders when TERMS_PER_LINE is above 1"
         else:
             assert flag == pt.BLOCK_FLAGS[block], f"{block} is gated by {pt.BLOCK_FLAGS[block]}"
 
 
 def test_the_prompt_runbook_names_every_prompt_flag():
     doc = _prompt_runbook()
-    flags = {pt.TEMPLATE_PATH_FLAG, pt.GEO_GUARDRAIL_FLAG, pt.GROUPING_FLAG} | set(
-        pt.BLOCK_FLAGS.values()
-    )
+    flags = {
+        pt.TEMPLATE_PATH_FLAG,
+        pt.GEO_GUARDRAIL_FLAG,
+        pt.GROUPING_FLAG,
+        pt.TERMS_PER_LINE_FLAG,
+    } | set(pt.BLOCK_FLAGS.values())
     missing = sorted(f for f in flags if f not in doc)
     assert not missing, f"prompts/RUNBOOK.md does not mention {missing}"
 
 
 def test_the_documented_flag_count_matches_the_flags_that_exist():
-    """The runbook says "twelve". If a thirteenth is added, that heading becomes wrong in a
-    way no reader can catch."""
-    flags = {pt.TEMPLATE_PATH_FLAG, pt.GEO_GUARDRAIL_FLAG, pt.GROUPING_FLAG} | set(
-        pt.BLOCK_FLAGS.values()
+    """The runbook says "thirteen" (TERMS_PER_LINE joined on 2026-12-03, #2). If a fourteenth is
+    added, that heading becomes wrong in a way no reader can catch."""
+    flags = {
+        pt.TEMPLATE_PATH_FLAG,
+        pt.GEO_GUARDRAIL_FLAG,
+        pt.GROUPING_FLAG,
+        pt.TERMS_PER_LINE_FLAG,
+    } | set(pt.BLOCK_FLAGS.values())
+    assert len(flags) == 13, (
+        f"{len(flags)} prompt flags now exist — update the count in prompts/RUNBOOK.md, "
+        "which says thirteen"
     )
-    assert len(flags) == 12, (
-        f"{len(flags)} PROMPT_* flags now exist — update the count in prompts/RUNBOOK.md, "
-        "which says twelve"
-    )
-    assert "The twelve flags" in _prompt_runbook()
+    assert "The thirteen flags" in _prompt_runbook()
 
 
 def test_the_documented_grouping_modes_are_the_modes_that_exist():
@@ -154,9 +162,12 @@ def test_the_shipped_config_states_every_flag_the_docs_describe():
     """A flag documented but absent from `llm_config.txt` runs on its code default, which
     is how `PROMPT_GEO_GUARDRAIL` could silently revert to `strict` after M11 relaxed it."""
     config = pt.load_run_config(REPO_ROOT / "llm_config.txt")
-    flags = {pt.TEMPLATE_PATH_FLAG, pt.GEO_GUARDRAIL_FLAG, pt.GROUPING_FLAG} | set(
-        pt.BLOCK_FLAGS.values()
-    )
+    flags = {
+        pt.TEMPLATE_PATH_FLAG,
+        pt.GEO_GUARDRAIL_FLAG,
+        pt.GROUPING_FLAG,
+        pt.TERMS_PER_LINE_FLAG,
+    } | set(pt.BLOCK_FLAGS.values())
     missing = sorted(f for f in flags if f not in config)
     assert not missing, f"llm_config.txt does not state {missing}"
 
@@ -189,6 +200,6 @@ def test_the_vocabulary_runbook_lists_every_review_sheet_flag():
         for option in action.option_strings
         if option.startswith("--") and option not in plumbing
     ]
-    assert len(sheet_flags) == 9, f"{len(sheet_flags)} sheets now — the runbook says nine"
+    assert len(sheet_flags) == 10, f"{len(sheet_flags)} sheets now — the runbook says ten"
     missing = sorted(f for f in sheet_flags if f not in doc)
     assert not missing, f"data_samples/vocab/RUNBOOK.md does not document {missing}"

@@ -1165,6 +1165,10 @@ def test_committed_review_sheets_match_a_fresh_generation():
         vr.facet_census_rows(census_nested, census_audit, manager, prompt_config=prompt_config),
         vr.CENSUS_COLUMNS,
     )
+    expected["dedup_candidates.csv"] = (
+        vr.dedup_candidate_rows(filtered.get("amcr", []), filtered.get("teater", [])),
+        vr.DEDUP_COLUMNS,
+    )
 
     import io
 
@@ -1403,3 +1407,49 @@ def test_nest_as_built_matches_the_committed_artifact_on_same_as():
         if e.get("same_as")
     }
     assert fresh == shipped
+
+
+# ── #2 (David Spáčil, 2026-11-13): terms of the two sources that may be one concept ─────
+
+
+def _amcr(cs, sid):
+    return vs.VocabRecord(cs=cs, source="amcr", source_id=sid)
+
+
+def _teater(cs, sid):
+    return vs.VocabRecord(cs=cs, source="teater", source_id=sid)
+
+
+def test_dedup_finds_david_spacils_three_kinds():
+    amcr = [
+        _amcr("hrob skříňkový", "A1"),
+        _amcr("mladší paleolit", "A2"),
+        _amcr("zámek/zámeček/vila", "A3"),
+        _amcr("kostel", "A4"),
+    ]
+    teater = [
+        _teater("skříňkový hrob", "T1"),
+        _teater("mladý paleolit", "T2"),
+        _teater("zámek", "T3"),
+        _teater("vila", "T4"),
+        _teater("kostel", "T5"),  # the same label once folded: the build merges it, no candidate
+    ]
+    rows = vr.dedup_candidate_rows(amcr, teater)
+    assert [(r["kind"], r["amcr_id"], r["teater_id"]) for r in rows] == [
+        ("word_order", "A1", "T1"),
+        ("near_duplicate", "A2", "T2"),
+        ("compound_part", "A3", "T4"),
+        ("compound_part", "A3", "T3"),
+    ]
+    assert set(rows[0]) == set(vr.DEDUP_COLUMNS)
+
+
+def test_dedup_does_not_pair_single_words_on_a_shared_beginning():
+    """`archeoentomologie` and `archa` share four letters; one word is not evidence enough."""
+    rows = vr.dedup_candidate_rows([_amcr("archeoentomologie", "A1")], [_teater("archa", "T1")])
+    assert rows == []
+
+
+def test_dedup_pairs_a_single_word_typo_by_its_letters():
+    rows = vr.dedup_candidate_rows([_amcr("keramika", "A1")], [_teater("keramka", "T1")])
+    assert [(r["kind"], r["evidence"]) for r in rows] == [("near_duplicate", "letters 0.93 alike")]
