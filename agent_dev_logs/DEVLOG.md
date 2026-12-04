@@ -1597,3 +1597,24 @@ Documentation only; no code, test or configuration change.
   folder with one bad and one good text file.
 * **Docs:** `docs/usage.md` (the CLI–service table); the CONTRIBUTING row for the next release.
 * **Not pushed.**
+
+## 2026-12-04 — #2: the research setup of 13 November; atrium-project#84, #6, #67 docs
+
+* **Asked (the user, 12-03):** build #2's research setup now (David Spáčil and motyc, 11-13), and close what the
+  audit of the open issues found.
+* **Changed:**
+  * `llm_run.py --vocab amcr|teater|union` (`vocab_manager.VOCAB_VARIANTS`, `vocab_variant_config`): one vocabulary
+    of the comparison, its own output folder, `VOCAB_VARIANT` in the paradata `config`.
+  * `TERMS_PER_LINE` (1–3, `llm_config.txt` ships 1): the prompt block `rule.ranked_terms` and, in `build_schema`,
+    `additional_categories` (up to N − 1, the more important first, with their ids); `llm_utils.answer_dump`.
+    The service and the record are unchanged.
+  * `score_categories.py --gold FILE`: the format of 11-09 (`is_vocab_term_present`, `term_extracted_1..3`);
+    presence accuracy, first-term hit, any overlap, first term missed (`ranked_scores.csv`, `report.md`).
+  * `vocab_review.py --dedup` (in `--all`): `dedup_candidates.csv`, 208 candidates of David's three kinds.
+  * Docs: both RUNBOOKs; README (the gold set exists, off the repo; UTF-8 inputs); `service/README.md`'s 422 row;
+    `docs/reference/outputs.md`; the `Dockerfile`'s `-llm` comment (R7); two "effective licence" comments (#6).
+  * The vendored `atrium_limits.py`; the CONTRIBUTING `v2.0.2-beta` row; `prompts/prompt_blocks.txt` regenerated.
+* **Tests:** `test_llm_run.py` (+5, torch stubbed locally), `test_prompt_template.py`, `test_score_categories.py`,
+  `test_vocab_review.py` (the dedup sheet in the drift gate), `test_docs.py` (thirteen flags, ten sheets),
+  `tests/env_contract_data.py` (`TERMS_PER_LINE`).
+* **Not pushed.**

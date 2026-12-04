@@ -33,7 +33,7 @@ The four `prompt_*.txt` sheets are the prompt as a file you can open in a diff. 
 
 ## 1. `system_prompt.txt` — the instruction text
 
-Fourteen blocks. A header is `[[name]]` alone on a line; everything to the next header is
+Fifteen blocks. A header is `[[name]]` alone on a line; everything to the next header is
 that block's body, and **order in the file is render order**. To move a rule, move it in
 the file. Lines starting with `#` *before the first block* are file comments; inside a
 block everything is prompt text.
@@ -55,6 +55,7 @@ Everything else is gated by a flag.
 | `rule.category_from_list`         | `PROMPT_CATEGORY_FROM_LIST` |   76 | the category is a `- ` entry, never a heading or a keyword  |
 | `rule.most_specific`              | `PROMPT_MOST_SPECIFIC`      |   51 | the most specific entry the line supports, else broader     |
 | `rule.confidence`                 | `PROMPT_CONFIDENCE_RUBRIC`  |   97 | what each `confidence_score` range means                    |
+| `rule.ranked_terms`               | `TERMS_PER_LINE`            |  112 | above 1: up to N − 1 more terms, most important first (#2)  |
 | `rule.json_only`                  | *always*                    |   23 | reply with JSON matching the schema                         |
 | `vocabulary.header`               | *always*                    |    7 | `THEMATIC VOCABULARY:` — the terms are injected here        |
 | `examples`                        | `PROMPT_EXAMPLES`           |  146 | two worked records, one of them the meta-text case          |
@@ -68,7 +69,7 @@ compete for one budget. At 8 192 tokens the whole prompt admits 397 of 4 711 ter
 `examples` at ~146 tokens is worth roughly 40 terms there. At 128k it is free. The trade is
 real only at the small end — see [`context_budget.csv`](../data_samples/vocab/context_budget.csv).
 
-### The twelve flags
+### The thirteen flags
 
 All live in `llm_config.txt`, all read by `prompt_template.py`.
 
@@ -79,6 +80,7 @@ All live in `llm_config.txt`, all read by `prompt_template.py`.
 | `PROMPT_CATEGORY_FROM_LIST` · `PROMPT_MOST_SPECIFIC` · `PROMPT_CONFIDENCE_RUBRIC` (#2, 2026-10-16)                                           | `true` / `false`                | all `true`                  | `true`       |
 | `PROMPT_GEO_GUARDRAIL`                                                                                                                       | `strict` / `preference` / `off` | **`preference`** (M11/M12)  | `strict`     |
 | `PROMPT_VOCAB_GROUPING`                                                                                                                      | `facet_sub` / `facet` / `flat`  | `facet_sub`                 | `facet_sub`  |
+| `TERMS_PER_LINE` (#2, 2026-11-13; renders `rule.ranked_terms` above 1)                                                                       | `1` / `2` / `3`                 | `1`                         | `1`          |
 
 The two columns differ in one place, deliberately. The code default is `strict` — the
 wording the pipeline used for its whole history, so a config that says nothing behaves as
@@ -232,19 +234,45 @@ is a JSON **array** of records; the template documents that array. The batch cli
 the same file; the service returns the same `enrichment` fields per line, as the items of the
 record's `enrichment` block (with `page`, `line` and a `citation`; `service/README.md`).
 
-| Field                                                                | From                                                                 |
-|----------------------------------------------------------------------|----------------------------------------------------------------------|
-| `file_id`, `page`, `line`, `categ`, `quality_score`, `original_text` | the input CSV, carried through                                       |
-| `enrichment.extracted_keywords_cs`                                   | the model — Czech terms found *in the line*                          |
-| `enrichment.extracted_keywords_en`                                   | the model — same length and order as the Czech list                  |
-| `enrichment.teater_category`                                         | the model — one label from the vocabulary, or the meta-text sentinel |
-| `enrichment.confidence_score`                                        | the model — float in [0, 1]                                          |
-| `enrichment.teater_category_ids`                                     | **attached after inference**, not generated (M7/M9)                  |
+| Field                                                                | From                                                                                                                                   |
+|----------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------|
+| `file_id`, `page`, `line`, `categ`, `quality_score`, `original_text` | the input CSV, carried through                                                                                                         |
+| `enrichment.extracted_keywords_cs`                                   | the model — Czech terms found *in the line*                                                                                            |
+| `enrichment.extracted_keywords_en`                                   | the model — same length and order as the Czech list                                                                                    |
+| `enrichment.teater_category`                                         | the model — one label from the vocabulary, or the meta-text sentinel                                                                   |
+| `enrichment.confidence_score`                                        | the model — float in [0, 1]                                                                                                            |
+| `enrichment.teater_category_ids`                                     | **attached after inference**, not generated (M7/M9)                                                                                    |
+| `enrichment.additional_categories`                                   | with `TERMS_PER_LINE` above 1 only: up to N − 1 more labels, the more important first, never the first again or the meta-text sentinel |
+| `enrichment.additional_category_ids`                                 | with `TERMS_PER_LINE` above 1 only: the id sets of those labels, in their order (M7/M9)                                                |
 
 The model returns exactly the first four `enrichment` fields, because `build_schema` turns
 the surviving term list into a constrained enum and those four into a schema it must match.
 Three tests hold the schema, this template and the prompt's own examples in step, so the
 three statements of the contract cannot drift apart.
+
+### Comparing vocabularies, and ranked terms (#2)
+
+The comparison asked on 13 November (David Spáčil, motyc): the same documents over AMČR's
+vocabulary alone, TEATER's alone, and the union the pipeline reads. `--vocab` sets `VOCAB_PATH` to
+`data_samples/vocab/<vocab>_nested.json` and writes to `<OUTPUT_DIR>_<vocab>_<model>`, so the three
+runs never skip each other's documents; the paradata `config` records `VOCAB_VARIANT`, and the
+vocabulary file is an input by SHA-512:
+
+```bash
+python3 llm_run.py --vocab amcr
+python3 llm_run.py --vocab teater
+python3 llm_run.py --vocab union
+```
+
+`TERMS_PER_LINE=3` in `llm_config.txt` asks for up to three terms per line, the most important in
+`teater_category` and the others in `additional_categories` (K4TEL, 13 November). The record the
+service writes keeps one term per line: this is the research path only.
+
+`score_categories.py --gold FILE` scores the runs against the annotation format of 9 November
+(`file_id`, `page`, `line`, `is_vocab_term_present`, `term_extracted_1..3`): `ranked_scores.csv` and
+a section of `report.md` give, per run, whether a line is called content when a term applies, the
+first term's hit rate, any overlap, and how often the gold first term is missed altogether. The gold
+file holds AMČR text and stays on the cluster (atrium-project#16); the report never copies a line.
 
 ### `teater_category_ids` — the id passthrough
 

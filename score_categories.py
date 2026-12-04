@@ -20,12 +20,20 @@ per run, what a reviewer otherwise counts by hand:
   both call content;
 * **gold** — exact accuracy on the lines whose `gold_category` is filled in
   `gold_workbook.csv` (none yet: the report says so);
+* **ranked gold** — against the annotation format agreed on 2026-11-09 (a line's
+  `is_vocab_term_present` and up to three `term_extracted_1..3`, the most important first;
+  `--gold FILE`, keyed by `file_id`, `page`, `line`): whether the run calls the line content
+  when a term applies, whether its first term is the gold first term, whether any of its terms
+  (`teater_category`, then `additional_categories` with `TERMS_PER_LINE` > 1) is a gold term, and
+  how often it misses the gold first term altogether (K4TEL, 2026-11-13: "how often the model
+  skips the important terms in the first place");
 * **before/after** — a run named `KW_PER_DOC_LLM_R<n>_<model>` against `KW_PER_DOC_LLM_<model>`.
 
     python3 score_categories.py                         # every data_samples/KW_PER_DOC_LLM_* run
     python3 score_categories.py --runs DIR [DIR ...]    # these runs only
     python3 score_categories.py --input-dir data_samples/DOC_LINE_CATEG   # expected lines from the inputs
-    python3 score_categories.py --out TEMP/category_scores               # report.md + four CSVs
+    python3 score_categories.py --out TEMP/category_scores               # report.md + the CSVs
+    python3 score_categories.py --gold TEMP/gold_annotations.csv          # ranked gold, kept off the repo
 
 The report names documents, pages and lines, labels and counts; it never copies a line's
 text, so it can leave the cluster where the document text may not (atrium-project#16).
@@ -151,6 +159,41 @@ def gold_labels(rows: Iterable[Dict[str, str]]) -> Dict[Key, str]:
     return gold
 
 
+#: The ranked gold's columns (atrium-keyword-extract#2, K4TEL 2026-11-09): a flag and up to three
+#: terms, the most important first; the first may be empty only when the flag is false.
+GOLD_PRESENT = "is_vocab_term_present"
+GOLD_TERMS = ("term_extracted_1", "term_extracted_2", "term_extracted_3")
+_TRUE = {"1", "true", "yes", "ano", "y"}
+_FALSE = {"0", "false", "no", "ne", "n"}
+
+
+@dataclass
+class RankedGold:
+    present: bool
+    terms: List[str]
+
+
+def ranked_gold(rows: Iterable[Dict[str, str]]) -> Dict[Key, RankedGold]:
+    """The lines annotated in the ranked format, by key. A row whose flag is empty is not
+    annotated; a flag that is neither true nor false, or a true flag without a first term, is
+    an annotation error and raises ``ValueError`` naming the line."""
+    gold: Dict[Key, RankedGold] = {}
+    for row in rows:
+        key = _key(row.get("file_id"), row.get("page"), row.get("line"))
+        flag = (row.get(GOLD_PRESENT) or "").strip().lower()
+        if key is None or not flag:
+            continue
+        if flag not in _TRUE | _FALSE:
+            raise ValueError(f"{key}: {GOLD_PRESENT}={flag!r} is neither true nor false")
+        terms = [(row.get(column) or "").strip() for column in GOLD_TERMS]
+        terms = [term for term in terms if term]
+        present = flag in _TRUE
+        if present and not (row.get(GOLD_TERMS[0]) or "").strip():
+            raise ValueError(f"{key}: a term is present but {GOLD_TERMS[0]} is empty")
+        gold[key] = RankedGold(present=present, terms=terms if present else [])
+    return gold
+
+
 # ── one run ──────────────────────────────────────────────────────────────────────
 
 
@@ -159,6 +202,14 @@ class Pick:
     category: str
     confidence: Optional[float]
     supported: bool
+    #: The ranked terms after the first (`additional_categories`, TERMS_PER_LINE > 1).
+    additional: List[str] = field(default_factory=list)
+
+    def terms(self) -> List[str]:
+        """The terms the run named for the line, the most important first; none for meta-text."""
+        if self.category == lcs.META_TERM:
+            return []
+        return [self.category, *(term for term in self.additional if term != self.category)]
 
 
 @dataclass
@@ -195,10 +246,12 @@ def read_run(path: Path) -> Run:
                 ]
             )
             confidence = enrichment.get("confidence_score")
+            additional = enrichment.get("additional_categories") or []
             run.picks[key] = Pick(
                 category=category,
                 confidence=float(confidence) if isinstance(confidence, (int, float)) else None,
                 supported=bool(_stems(category) & _stems(context)),
+                additional=[term for term in additional if isinstance(term, str) and term],
             )
     return run
 
@@ -268,6 +321,31 @@ def run_row(run: Run, expected: set, gold: Dict[Key, str]) -> Dict[str, Any]:
 
 def _share(part: int, whole: int) -> Any:
     return round(part / whole, 3) if whole else ""
+
+
+def ranked_row(run: Run, gold: Dict[Key, RankedGold]) -> Dict[str, Any]:
+    """One run against the ranked gold, on the gold lines the run answered."""
+    keys = [key for key in gold if key in run.picks]
+    with_terms = [key for key in keys if gold[key].present and gold[key].terms]
+    predicted = {key: run.picks[key].terms() for key in keys}
+    presence = sum(bool(predicted[key]) == gold[key].present for key in keys)
+    first_hit = sum(
+        bool(predicted[key]) and predicted[key][0] == gold[key].terms[0] for key in with_terms
+    )
+    overlap = sum(bool(set(predicted[key]) & set(gold[key].terms)) for key in with_terms)
+    first_missed = sum(gold[key].terms[0] not in predicted[key] for key in with_terms)
+    named = [len(predicted[key]) for key in keys if predicted[key]]
+    return {
+        "run": run.name,
+        "gold_lines": len(gold),
+        "answered": len(keys),
+        "with_terms": len(with_terms),
+        "presence_accuracy": _share(presence, len(keys)),
+        "first_term_hit": _share(first_hit, len(with_terms)),
+        "any_term_overlap": _share(overlap, len(with_terms)),
+        "first_term_missed": _share(first_missed, len(with_terms)),
+        "terms_per_content_line": round(sum(named) / len(named), 2) if named else "",
+    }
 
 
 # ── between runs ─────────────────────────────────────────────────────────────────
@@ -394,6 +472,17 @@ RUN_COLUMNS = [
     "gold_accuracy",
 ]
 AGREEMENT_COLUMNS = ["run_a", "run_b", "both_content", "same", "agreement"]
+RANKED_COLUMNS = [
+    "run",
+    "gold_lines",
+    "answered",
+    "with_terms",
+    "presence_accuracy",
+    "first_term_hit",
+    "any_term_overlap",
+    "first_term_missed",
+    "terms_per_content_line",
+]
 FORCED_COLUMNS = ["run", "file_id", "page", "line", "category", "confidence", "reason"]
 
 
@@ -418,6 +507,7 @@ def report_markdown(
     before_after: Sequence[Dict[str, Any]],
     expected_source: str,
     gold_count: int,
+    ranked: Sequence[Dict[str, Any]] = (),
 ) -> str:
     parts = [
         "# Category scores (issue #2)",
@@ -452,6 +542,18 @@ def report_markdown(
             else "No gold yet: `gold_category` is empty in `gold_workbook.csv`, so no accuracy is reported."
         ),
     ]
+    if ranked:
+        parts += [
+            "",
+            "## Ranked gold",
+            "",
+            f"{ranked[0]['gold_lines']} lines annotated with `{GOLD_PRESENT}` and up to three terms. "
+            "`presence_accuracy`: the run calls a line content exactly when a term applies. On the lines "
+            "with a term: `first_term_hit`, its first term is the gold first; `any_term_overlap`, one of its "
+            "terms is a gold term; `first_term_missed`, the gold first term is none of its terms.",
+            "",
+            _md_table(ranked, RANKED_COLUMNS),
+        ]
     if before_after:
         parts += [
             "",
@@ -498,8 +600,12 @@ def score(
     workbook: Path,
     config: Dict[str, str],
     input_dir: Optional[Path] = None,
+    gold_file: Optional[Path] = None,
 ) -> Dict[str, Any]:
-    """Every table, in memory: `runs`, `agreement`, `before_after`, `forced`, `report`."""
+    """Every table, in memory: `runs`, `agreement`, `before_after`, `forced`, `ranked`, `report`.
+
+    The ranked gold is read from ``gold_file`` when given, else from the workbook's own columns,
+    when it has them."""
     settings = _filter_settings(config)
     workbook_rows = read_workbook(workbook) if workbook.is_file() else []
     if input_dir is not None:
@@ -509,18 +615,21 @@ def score(
         expected = expected_from_workbook(workbook_rows, settings)
         source = f"`{workbook.name}`"
     gold = gold_labels(workbook_rows)
+    ranked_gold_lines = ranked_gold(read_workbook(gold_file) if gold_file else workbook_rows)
     runs = [read_run(path) for path in run_dirs]
     rows_by_run = {run.name: run_row(run, expected, gold) for run in runs}
     run_rows = [rows_by_run[run.name] for run in runs]
     agreement = agreement_rows(runs)
     before_after = before_after_rows(runs, rows_by_run)
+    ranked = [ranked_row(run, ranked_gold_lines) for run in runs] if ranked_gold_lines else []
     return {
         "runs": run_rows,
         "agreement": agreement,
         "before_after": before_after,
         "forced": forced_rows(runs),
+        "ranked": ranked,
         "unreadable": [f"{run.name}/{item}" for run in runs for item in run.unreadable],
-        "report": report_markdown(run_rows, agreement, before_after, source, len(gold)),
+        "report": report_markdown(run_rows, agreement, before_after, source, len(gold), ranked),
     }
 
 
@@ -544,6 +653,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--config", type=Path, default=DEFAULT_CONFIG, help="llm_config.txt: the quality filter"
     )
     p.add_argument("--out", type=Path, default=DEFAULT_OUT, help="where report.md and the CSVs go")
+    p.add_argument(
+        "--gold",
+        type=Path,
+        help=f"the ranked gold: a CSV with file_id, page, line, {GOLD_PRESENT} and "
+        f"{', '.join(GOLD_TERMS)} (default: the workbook's own columns, when it has them)",
+    )
     return p
 
 
@@ -566,13 +681,21 @@ def main(argv: Any = None) -> int:
         problems.append(f"--input-dir {args.input_dir} is not a folder")
     if not args.config.is_file():
         problems.append(f"{args.config} is missing: pass --config llm_config.txt")
+    if args.gold is not None and not args.gold.is_file():
+        problems.append(f"--gold {args.gold} is not a file")
     if problems:
         for problem in problems:
             print(f"[error] {problem}", file=sys.stderr)
         return EXIT_USAGE
 
     config = prompt_template.load_run_config(args.config)
-    result = score(run_dirs, args.workbook, config, input_dir=args.input_dir)
+    try:
+        result = score(
+            run_dirs, args.workbook, config, input_dir=args.input_dir, gold_file=args.gold
+        )
+    except ValueError as exc:  # an annotation error in the ranked gold, by line
+        print(f"[error] the ranked gold: {exc}", file=sys.stderr)
+        return EXIT_USAGE
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "runs.csv").write_text(_csv_text(result["runs"], RUN_COLUMNS), encoding="utf-8")
     (args.out / "agreement.csv").write_text(
@@ -586,12 +709,17 @@ def main(argv: Any = None) -> int:
         (args.out / "before_after.csv").write_text(
             _csv_text(result["before_after"], columns), encoding="utf-8"
         )
+    if result["ranked"]:
+        (args.out / "ranked_scores.csv").write_text(
+            _csv_text(result["ranked"], RANKED_COLUMNS), encoding="utf-8"
+        )
     (args.out / "report.md").write_text(result["report"], encoding="utf-8")
     for item in result["unreadable"]:
         print(f"[warn] unreadable output: {item}", file=sys.stderr)
     print(
         f"[write] {args.out}: report.md, runs.csv, agreement.csv, forced_labels.csv"
         + (", before_after.csv" if result["before_after"] else "")
+        + (", ranked_scores.csv" if result["ranked"] else "")
     )
     for row in result["runs"]:
         print(

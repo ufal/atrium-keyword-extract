@@ -83,18 +83,29 @@ def validate_llm_output(
                 f"[{file_id}] Persistent validation error P{page_num} L{line_num}: {exc}"
             ) from exc
 
-    dump_data = semantic_data.model_dump()
-
-    # Graceful handling for teater_category based on Pydantic methods or dictionary keys
-    if hasattr(semantic_data, "category_name"):
-        dump_data["teater_category"] = semantic_data.category_name()
-    else:
-        dump_data["teater_category"] = dump_data.get("teater_category", "")
+    dump_data = answer_dump(semantic_data)
 
     if dump_data.get("teater_category") == "Nerelevantní (meta-text)":
         dump_data["extracted_keywords_cs"] = []
         dump_data["extracted_keywords_en"] = []
 
+    return dump_data
+
+
+def answer_dump(semantic_data: Any) -> Dict[str, Any]:
+    """One answer as the run writes it: the enum terms as the vocabulary spells them.
+
+    ``teater_category`` is the most important term (``category_name()``); with ranked terms
+    (``TERMS_PER_LINE`` > 1, atrium-keyword-extract#2) ``additional_categories`` holds the others,
+    the more important first, deduplicated (``category_names()``).
+    """
+    dump_data = semantic_data.model_dump()
+    if hasattr(semantic_data, "category_name"):
+        dump_data["teater_category"] = semantic_data.category_name()
+    else:
+        dump_data["teater_category"] = dump_data.get("teater_category", "")
+    if "additional_categories" in dump_data and hasattr(semantic_data, "category_names"):
+        dump_data["additional_categories"] = semantic_data.category_names()[1:]
     return dump_data
 
 
@@ -2986,8 +2997,7 @@ def process_document(
                         break
                     continue
 
-            dump_data = semantic_data.model_dump()
-            dump_data["teater_category"] = semantic_data.category_name()
+            dump_data = answer_dump(semantic_data)
 
             if dump_data.get("teater_category") == "Nerelevantní (meta-text)":
                 dump_data["extracted_keywords_cs"] = []
@@ -3314,8 +3324,7 @@ def process_document_vllm(
                         break
                     continue
 
-            dump_data = semantic_data.model_dump()
-            dump_data["teater_category"] = semantic_data.category_name()
+            dump_data = answer_dump(semantic_data)
 
             if dump_data.get("teater_category") == "Nerelevantní (meta-text)":
                 dump_data["extracted_keywords_cs"] = []

@@ -52,7 +52,12 @@ from llm_utils import (  # noqa: E402
     process_document,
     process_document_vllm,
 )
-from vocab_manager import VocabularyManager, vocabulary_provenance  # noqa: E402
+from vocab_manager import (  # noqa: E402
+    VOCAB_VARIANTS,
+    VocabularyManager,
+    vocab_variant_config,
+    vocabulary_provenance,
+)
 
 
 def _first_letter_variants(term_names: List[str]) -> Dict[str, str]:
@@ -70,7 +75,13 @@ def _first_letter_variants(term_names: List[str]) -> Dict[str, str]:
     return {variant: names[0] for variant, names in found.items() if len(names) == 1}
 
 
-def build_schema(term_names: List[str], halves: Optional[Dict[str, str]] = None) -> type:
+def build_schema(
+    term_names: List[str], halves: Optional[Dict[str, str]] = None, terms_per_line: int = 1
+) -> type:
+    """The answer schema the model decodes under: one vocabulary term per line, or with
+    ``terms_per_line`` above 1 (``TERMS_PER_LINE``, atrium-keyword-extract#2, 2026-11-13) the most
+    important one as ``teater_category`` and up to ``terms_per_line - 1`` more, the more important
+    first, as ``additional_categories``. ``category_names()`` gives them in that order."""
     if not term_names:
         raise ValueError("term_names is empty — vocabulary failed to load or was fully truncated.")
 
@@ -130,7 +141,33 @@ def build_schema(term_names: List[str], halves: Optional[Dict[str, str]] = None)
             value = self.teater_category.value
             return variants.get(value, value)
 
-    return ConstrainedEnrichment
+        def category_names(self) -> List[str]:
+            """The terms the model named, the most important first, each once."""
+            return [self.category_name()]
+
+    if terms_per_line <= 1:
+        return ConstrainedEnrichment
+
+    class RankedEnrichment(ConstrainedEnrichment):
+        additional_categories: List[TermEnum] = Field(
+            ...,
+            max_length=terms_per_line - 1,
+            description=(
+                f"Up to {terms_per_line - 1} more vocabulary entries the marked line itself also "
+                "supports, the more important first; [] when no other entry applies. Never "
+                "teater_category again, never 'Nerelevantní (meta-text)'."
+            ),
+        )
+
+        def category_names(self) -> List[str]:
+            names = [self.category_name()]
+            for term in self.additional_categories:
+                name = variants.get(term.value, term.value)
+                if name not in names and name != prompt_template.META_TEXT_TERM["cs"]:
+                    names.append(name)
+            return names
+
+    return RankedEnrichment
 
 
 IdList = List[Dict[str, str]]
@@ -267,6 +304,14 @@ def _attach_category_ids(
         bare = strip_map.get(category)
         if bare is not None:
             enrichment["teater_category"] = bare
+        # The ranked terms after the first (TERMS_PER_LINE > 1, #2) get the same treatment, in order.
+        additional = enrichment.get("additional_categories")
+        if isinstance(additional, list):
+            if emit_ids:
+                enrichment["additional_category_ids"] = [
+                    id_lookup.get(term, []) for term in additional
+                ]
+            enrichment["additional_categories"] = [strip_map.get(term, term) for term in additional]
 
 
 def _write_abort_marker(
@@ -287,8 +332,15 @@ def _write_abort_marker(
     print(f"  -> Abort marker written: {abort_file.name}")
 
 
-def main(config_path: str = "llm_config.txt", download: Optional[List[str]] = None) -> None:
+def main(
+    config_path: str = "llm_config.txt",
+    download: Optional[List[str]] = None,
+    vocab: Optional[str] = None,
+) -> None:
     config = load_config(config_path)
+    if vocab:
+        # One of the three vocabularies of #2's comparison: its own VOCAB_PATH and OUTPUT_DIR.
+        config = vocab_variant_config(config, vocab)
 
     MODEL_KEY = config.get("MODEL_KEY", "qwen-3.8-27b-it")
     HF_TOKEN = config.get("HF_TOKEN", os.environ.get("HF_TOKEN", None))
@@ -416,9 +468,10 @@ def main(config_path: str = "llm_config.txt", download: Optional[List[str]] = No
     )
 
     # Both vocabulary sources are CC0 (atrium-project#6) and declared *conditional*
-    # in para_config.txt, so they enter a run's effective licence only when named
-    # here. Logged per source actually present in the build, not hard-wired to both:
-    # an AMCR-only artifact must not claim it used TEATER data.
+    # in para_config.txt, so a run lists them among its components, each with its own
+    # terms, only when named here; no licence is computed (atrium-project#6). Logged per
+    # source actually present in the build, not hard-wired to both: an AMCR-only
+    # artifact must not claim it used TEATER data.
     # The config file, the vocabulary, the prompt template and the composite halves read, by file
     # name and SHA-512 (decisions 1, 2): the template's entry is what tells two prompts apart.
     logger.add_input_files(*run_input_files(config, VOCAB_PATH, config_file=config_path))
@@ -503,7 +556,9 @@ def main(config_path: str = "llm_config.txt", download: Optional[List[str]] = No
             prompt_config=config,
         )
         halves = composite_halves_from_config(config)
-        EnrichmentModel = build_schema(surviving_terms, halves)
+        EnrichmentModel = build_schema(
+            surviving_terms, halves, terms_per_line=prompt_template.resolve_terms_per_line(config)
+        )
         halves_offered = offered_composite_halves(surviving_terms, halves)
 
         # What shaped the prompt (D3): the template and the vocabulary are input entries by
@@ -773,5 +828,11 @@ if __name__ == "__main__":
         help="fetch the model files into the Hugging Face cache and exit: the config's "
         "MODEL_KEY, or the keys given. Run it where huggingface.co is reachable.",
     )
+    _parser.add_argument(
+        "--vocab",
+        choices=sorted(VOCAB_VARIANTS),
+        help="run over one vocabulary of the comparison (atrium-keyword-extract#2): AMČR alone, TEATER "
+        "alone or their union; sets VOCAB_PATH and writes to <OUTPUT_DIR>_<vocab>",
+    )
     _args = _parser.parse_args()
-    main(_args.config, download=_args.download)
+    main(_args.config, download=_args.download, vocab=_args.vocab)

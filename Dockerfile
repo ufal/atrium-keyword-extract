@@ -141,7 +141,8 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=180s --retries=3 \
 
 
 # ---------------------------------------------------------------------------
-# Optional LLM/GPU variant — published as :<version>-llm
+# Optional LLM/GPU variant (`llm`): the research GPU path. Not released since v2.0.1-beta
+# (atrium-project#67 R7); docker-compose.gpu.yaml builds it locally.
 # ---------------------------------------------------------------------------
 FROM base AS llm
 

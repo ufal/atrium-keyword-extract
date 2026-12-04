@@ -75,6 +75,17 @@ BLOCK_FLAGS: Dict[str, str] = {
     "examples": "PROMPT_EXAMPLES",
 }
 
+# Up to how many vocabulary terms the model names per line, the most important first
+# (atrium-keyword-extract#2, K4TEL and David Spáčil, 2026-11-13: "up to three terms per line, ordered
+# from the most important"). 1, the default, is the shipped single-term answer; above 1 the block
+# below renders and llm_run.build_schema() adds `additional_categories` (at most N - 1 terms). The
+# research GPU path only: the service's record keeps one term per line.
+TERMS_PER_LINE_FLAG = "TERMS_PER_LINE"
+MAX_TERMS_PER_LINE = 3
+RANKED_TERMS_BLOCK = "rule.ranked_terms"
+#: The placeholder in the block's text that becomes N - 1.
+RANKED_TERMS_PLACEHOLDER = "{max_additional}"
+
 # The three-way switch. Values map to the block that carries that wording; "off" renders
 # no guardrail at all.
 GEO_GUARDRAIL_FLAG = "PROMPT_GEO_GUARDRAIL"
@@ -206,6 +217,22 @@ def resolve_grouping(config: Optional[Dict[str, str]] = None) -> str:
     return mode
 
 
+def resolve_terms_per_line(config: Optional[Dict[str, str]] = None) -> int:
+    """``TERMS_PER_LINE``, validated: an integer from 1 to :data:`MAX_TERMS_PER_LINE` (default 1).
+    Anything else is an error, not a fallback: a run would otherwise report ranked terms it never
+    asked for."""
+    raw = str((config or {}).get(TERMS_PER_LINE_FLAG, "1")).strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        value = 0
+    if not 1 <= value <= MAX_TERMS_PER_LINE:
+        raise TemplateError(
+            f"{TERMS_PER_LINE_FLAG}={raw!r} is not an integer from 1 to {MAX_TERMS_PER_LINE}"
+        )
+    return value
+
+
 def selected_blocks(blocks: Dict[str, str], config: Optional[Dict[str, str]] = None) -> List[str]:
     """Block names to render, in template order, for this configuration.
 
@@ -235,6 +262,9 @@ def selected_blocks(blocks: Dict[str, str], config: Optional[Dict[str, str]] = N
                 chosen.append(name)
         elif name in GEO_GUARDRAIL_BLOCKS.values():
             if name == guardrail_block:
+                chosen.append(name)
+        elif name == RANKED_TERMS_BLOCK:
+            if resolve_terms_per_line(config) > 1:
                 chosen.append(name)
         else:
             raise TemplateError(
@@ -267,9 +297,16 @@ def render(
     if VOCABULARY_ANCHOR not in names:
         raise TemplateError(f"[[{VOCABULARY_ANCHOR}]] must render — it is where terms go")
     split = names.index(VOCABULARY_ANCHOR)
-    preamble = "".join(blocks[n] for n in names[: split + 1])
-    footer = "".join(blocks[n] for n in names[split + 1 :])
+    preamble = "".join(_block_text(n, blocks[n], config) for n in names[: split + 1])
+    footer = "".join(_block_text(n, blocks[n], config) for n in names[split + 1 :])
     return preamble, footer
+
+
+def _block_text(name: str, body: str, config: Optional[Dict[str, str]]) -> str:
+    """A block's text as the model reads it: the ranked-terms block gets its number filled in."""
+    if name == RANKED_TERMS_BLOCK:
+        return body.replace(RANKED_TERMS_PLACEHOLDER, str(resolve_terms_per_line(config) - 1))
+    return body
 
 
 # ── The vocabulary half of the prompt ────────────────────────────────────────────

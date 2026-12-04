@@ -21,6 +21,7 @@ NOT_PUBLISHED: dict[str, str] = {
     "PROMPT_TEMPLATE": "a key of llm_config.txt (LLM_CONFIG), not an environment variable: prompt_template.py reads it from the config file's dict, for llm_run.py, the two batch clients and the service's controlled kind alike",
     "PROMPT_GEO_GUARDRAIL": "a key of llm_config.txt (LLM_CONFIG), not an environment variable: prompt_template.py reads it from the config file's dict, for llm_run.py, the two batch clients and the service's controlled kind alike",
     "PROMPT_VOCAB_GROUPING": "a key of llm_config.txt (LLM_CONFIG), not an environment variable: prompt_template.py reads it from the config file's dict, for llm_run.py, the two batch clients and the service's controlled kind alike",
+    "TERMS_PER_LINE": "a key of llm_config.txt, not an environment variable: prompt_template.py reads it from the config file's dict; above 1 only the research run (llm_run.py) asks for ranked terms (atrium-keyword-extract#2)",
 }
 
 # In .env.example but read by no Python in this repo — each with a reason.

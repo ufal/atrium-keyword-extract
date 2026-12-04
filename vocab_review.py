@@ -2,9 +2,9 @@
 """
 vocab_review.py — read-only review artifacts for issue #6's open vocabulary questions.
 
-Nine independent reports. Each is a CSV a domain reviewer reads and turns into either
+Ten independent reports. Each is a CSV a domain reviewer reads and turns into either
 a ``taxonomy_overrides.json`` entry or a ``teater_branch_map``/``heslar_map`` flip.
-Nothing here writes to the vocabulary itself, and none of the nine guesses a semantic
+Nothing here writes to the vocabulary itself, and none of the ten guesses a semantic
 verdict — they rank and surface candidates; a human still decides. The one exception to
 "read-only" is ``composite_halves.csv``: the LLM runs read its accepted rows (issue #2).
 
@@ -17,7 +17,8 @@ verdict — they rank and surface candidates; a human still decides. The one exc
     python3 vocab_review.py --specificity   # D1: terms offered alongside their own broader term
     python3 vocab_review.py --budget        # what survives truncation at each context window
     python3 vocab_review.py --census        # A1-facets: what is in each facet, and what it costs
-    python3 vocab_review.py --all           # all nine, offline from the committed flat files
+    python3 vocab_review.py --dedup         # #2: AMČR and TEATER terms that may be one concept
+    python3 vocab_review.py --all           # all ten, offline from the committed flat files
 
 Offline and pure: reads ``data_samples/vocab/*_flat.json`` + the taxonomy config, never
 touches the network, never writes anywhere but the report CSVs.
@@ -1202,6 +1203,101 @@ CENSUS_COLUMNS = [
 # ── CLI ───────────────────────────────────────────────────────────────────────────
 
 
+# ── issue #2 (David Spáčil, 2026-11-13): AMČR and TEATER terms that may be one concept ──────
+#
+# Three kinds the annotation of 13 November turned up, as candidates for `same_as` links or merges.
+# String evidence only: the sheet ranks what a reviewer reads, it decides nothing (a near-duplicate
+# can be two concepts; a synonym that shares no letters is not found at all).
+#
+#   word_order      the same words in another order: `hrob skříňkový` / `skříňkový hrob`
+#   near_duplicate  the same words but for an ending or a typo: `mladší paleolit` / `mladý paleolit`
+#   compound_part   an AMČR label listing alternatives (`zámek/zámeček/vila`) one of whose parts is a
+#                   TEATER label (`zámek`)
+
+DEDUP_KINDS = ("word_order", "near_duplicate", "compound_part")
+#: Two labels of several words whose words match in this many leading letters, word for word, are
+#: near-duplicates; so are two labels of as many words whose letters are this similar (`difflib`
+#: ratio), which is the only test for a label of one word (a typo).
+DEDUP_STEM = 4
+DEDUP_RATIO = 0.88
+DEDUP_COLUMNS = ["kind", "amcr_cs", "amcr_id", "teater_cs", "teater_id", "evidence"]
+
+
+def _words(label: str) -> List[str]:
+    return re.findall(r"\w+", _norm(label))
+
+
+def dedup_candidate_rows(
+    amcr: Sequence[vs.VocabRecord], teater: Sequence[vs.VocabRecord]
+) -> List[Dict[str, Any]]:
+    """AMČR/TEATER pairs that may name one concept, by :data:`DEDUP_KINDS`. A pair whose labels
+    are equal once folded is no candidate: the build already merges it."""
+    rows: List[Dict[str, Any]] = []
+    teater_by_norm: Dict[str, List[vs.VocabRecord]] = defaultdict(list)
+    teater_by_words: Dict[Tuple[str, ...], List[vs.VocabRecord]] = defaultdict(list)
+    teater_by_stems: Dict[Tuple[int, str], List[vs.VocabRecord]] = defaultdict(list)
+    for t in teater:
+        words = _words(t.cs)
+        if not words:
+            continue
+        teater_by_norm[_norm(t.cs)].append(t)
+        teater_by_words[tuple(sorted(words))].append(t)
+        teater_by_stems[(len(words), words[0][:DEDUP_STEM])].append(t)
+
+    def _row(kind: str, a: vs.VocabRecord, t: vs.VocabRecord, evidence: str) -> Dict[str, Any]:
+        return {
+            "kind": kind,
+            "amcr_cs": a.cs,
+            "amcr_id": a.source_id,
+            "teater_cs": t.cs,
+            "teater_id": t.source_id,
+            "evidence": evidence,
+        }
+
+    seen = set()
+    for a in amcr:
+        words = _words(a.cs)
+        folded = _norm(a.cs)
+        if not words:
+            continue
+        # word_order: the same words, another order
+        for t in teater_by_words.get(tuple(sorted(words)), []):
+            if _norm(t.cs) != folded and (a.source_id, t.source_id) not in seen:
+                seen.add((a.source_id, t.source_id))
+                rows.append(_row("word_order", a, t, "the same words in another order"))
+        # near_duplicate: as many words, each sharing its first letters, or nearly the same letters
+        for t in teater_by_stems.get((len(words), words[0][:DEDUP_STEM]), []):
+            t_words = _words(t.cs)
+            if _norm(t.cs) == folded or sorted(t_words) == sorted(words):
+                continue
+            # Stems only for labels of several words: one word sharing four letters is no evidence.
+            stems_match = len(words) > 1 and all(
+                x[:DEDUP_STEM] == y[:DEDUP_STEM] for x, y in zip(words, t_words, strict=True)
+            )
+            ratio = SequenceMatcher(None, folded, _norm(t.cs)).ratio()
+            if (stems_match or ratio >= DEDUP_RATIO) and (a.source_id, t.source_id) not in seen:
+                seen.add((a.source_id, t.source_id))
+                evidence = (
+                    f"word stems match ({DEDUP_STEM} letters)"
+                    if stems_match
+                    else f"letters {ratio:.2f} alike"
+                )
+                rows.append(_row("near_duplicate", a, t, evidence))
+        # compound_part: an AMČR label of alternatives, one of them a TEATER label
+        if "/" in a.cs:
+            for part in (piece.strip() for piece in a.cs.split("/")):
+                for t in teater_by_norm.get(_norm(part), []):
+                    if (a.source_id, t.source_id) not in seen:
+                        seen.add((a.source_id, t.source_id))
+                        rows.append(
+                            _row("compound_part", a, t, f"the part `{part}` is the TEATER label")
+                        )
+    rows.sort(
+        key=lambda r: (DEDUP_KINDS.index(r["kind"]), _norm(r["amcr_cs"]), _norm(r["teater_cs"]))
+    )
+    return rows
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="vocab_review.py",
@@ -1240,7 +1336,13 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="issue #2: halves of composites that are no label (reviewed; kept on regeneration)",
     )
-    p.add_argument("--all", action="store_true", help="all nine reports")
+    p.add_argument(
+        "--dedup",
+        action="store_true",
+        help="issue #2: AMČR and TEATER terms that may be one concept (word order, near-duplicates, "
+        "compound parts)",
+    )
+    p.add_argument("--all", action="store_true", help="all ten reports")
     p.add_argument("--vocab-dir", type=Path, default=DEFAULT_VOCAB_DIR)
     p.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     p.add_argument("--overrides", type=Path, default=None)
@@ -1259,11 +1361,13 @@ def main(argv: Any = None) -> int:
         or args.specificity
         or args.budget
         or args.census
+        or args.dedup
         or args.all
     ):
         print(
             "Nothing to do — pass --collisions, --composites, --composite-halves, "
-            "--exclusions, --subbranches, --reinstate, --specificity, --budget, --census, or --all."
+            "--exclusions, --subbranches, --reinstate, --specificity, --budget, --census, --dedup, "
+            "or --all."
         )
         return 2
 
@@ -1341,6 +1445,10 @@ def main(argv: Any = None) -> int:
             config = prompt_template.load_run_config(PROMPT_CONFIG)
         rows = facet_census_rows(nested, audit, manager, prompt_config=config)
         _write_csv(args.vocab_dir / "facet_census.csv", rows, CENSUS_COLUMNS)
+
+    if args.dedup or args.all:
+        rows = dedup_candidate_rows(filtered.get("amcr", []), filtered.get("teater", []))
+        _write_csv(args.vocab_dir / "dedup_candidates.csv", rows, DEDUP_COLUMNS)
 
     return 0
 

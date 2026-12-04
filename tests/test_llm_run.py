@@ -21,6 +21,7 @@ pytest.importorskip("torch")
 pytest.importorskip("transformers")
 
 import llm_run  # noqa: E402
+import llm_utils  # noqa: E402
 
 VOCAB_DATA = {
     "Artefact": {
@@ -89,6 +90,93 @@ def test_build_schema_accepts_valid_category():
         confidence_score=0.8,
     )
     assert inst.category_name() == "hrad"
+
+
+def test_one_term_per_line_has_no_additional_categories():
+    Model = llm_run.build_schema(["kostel", "hrad"])
+    assert "additional_categories" not in Model.model_fields
+    inst = Model(
+        extracted_keywords_cs=[],
+        extracted_keywords_en=[],
+        teater_category="hrad",
+        confidence_score=0.8,
+    )
+    assert inst.category_names() == ["hrad"]
+
+
+def test_ranked_terms_keep_the_most_important_first_and_each_once():
+    """atrium-keyword-extract#2 (2026-11-13): up to three terms per line, the most important first."""
+    Model = llm_run.build_schema(["kostel", "hrad", "věž"], terms_per_line=3)
+    inst = Model(
+        extracted_keywords_cs=["věž"],
+        extracted_keywords_en=["tower"],
+        teater_category="hrad",
+        additional_categories=["věž", "hrad"],
+        confidence_score=0.8,
+    )
+    assert inst.category_names() == ["hrad", "věž"], "the first term is not repeated"
+    dumped = llm_utils.answer_dump(inst)
+    assert dumped["teater_category"] == "hrad" and dumped["additional_categories"] == ["věž"]
+    json.dumps(dumped)  # the enum members became the vocabulary's strings
+
+
+def test_ranked_terms_are_capped_and_never_add_the_meta_term():
+    from pydantic import ValidationError
+
+    Model = llm_run.build_schema(["kostel", "hrad", "Nerelevantní (meta-text)"], terms_per_line=2)
+    with pytest.raises(ValidationError):
+        Model(
+            extracted_keywords_cs=[],
+            extracted_keywords_en=[],
+            teater_category="hrad",
+            additional_categories=["kostel", "kostel"],
+            confidence_score=0.5,
+        )
+    inst = Model(
+        extracted_keywords_cs=[],
+        extracted_keywords_en=[],
+        teater_category="hrad",
+        additional_categories=["Nerelevantní (meta-text)"],
+        confidence_score=0.5,
+    )
+    assert inst.category_names() == ["hrad"]
+
+
+def test_the_ranked_terms_get_their_ids_and_bare_labels():
+    records = [
+        {
+            "enrichment": {
+                "teater_category": "hrad",
+                "additional_categories": ["zámek (sídlo)", "věž"],
+            }
+        }
+    ]
+    id_lookup = {
+        "hrad": [{"source": "amcr", "id": "H1"}],
+        "zámek (sídlo)": [{"source": "amcr", "id": "Z1"}],
+    }
+    llm_run._attach_category_ids(records, id_lookup, {"zámek (sídlo)": "zámek"}, emit_ids=True)
+    enrichment = records[0]["enrichment"]
+    assert enrichment["additional_categories"] == ["zámek", "věž"]
+    assert enrichment["additional_category_ids"] == [[{"source": "amcr", "id": "Z1"}], []]
+
+
+def test_a_vocabulary_variant_sets_its_file_its_own_output_and_says_so():
+    from vocab_manager import VOCAB_VARIANTS, vocab_variant_config
+
+    config = vocab_variant_config(
+        {"OUTPUT_DIR": "data_samples/KW_PER_DOC_LLM", "MODEL_KEY": "m"}, "amcr"
+    )
+    assert config["VOCAB_PATH"] == VOCAB_VARIANTS["amcr"] == "data_samples/vocab/amcr_nested.json"
+    assert (
+        config["OUTPUT_DIR"] == "data_samples/KW_PER_DOC_LLM_amcr"
+        and config["VOCAB_VARIANT"] == "amcr"
+    )
+    assert set(VOCAB_VARIANTS) == {"amcr", "teater", "union"}
+    for path in VOCAB_VARIANTS.values():
+        assert (llm_run.Path(__file__).resolve().parent.parent / path).is_file(), path
+    with pytest.raises(ValueError, match="unknown vocabulary variant"):
+        vocab_variant_config({}, "aat")
 
 
 def test_build_schema_rejects_unknown_category():

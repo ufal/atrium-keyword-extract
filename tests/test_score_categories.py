@@ -192,6 +192,109 @@ def test_agreement_counts_lines_both_call_content(toy):
     assert (row["both_content"], row["same"]) == (2, 1)
 
 
+# ── the ranked gold (2026-11-09 format; 2026-11-13: up to three terms, the most important first) ──
+
+
+def _ranked_gold(path, rows):
+    columns = ["file_id", "page", "line", sc.GOLD_PRESENT, *sc.GOLD_TERMS]
+    with open(path, "w", encoding="utf-8", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=columns)
+        writer.writeheader()
+        for row in rows:
+            writer.writerow({column: row.get(column, "") for column in columns})
+    return path
+
+
+def test_the_ranked_gold_reads_a_flag_and_up_to_three_terms(tmp_path):
+    rows = sc.read_workbook(
+        _ranked_gold(
+            tmp_path / "gold.csv",
+            [
+                {
+                    "file_id": "CTX1",
+                    "page": 1,
+                    "line": 1,
+                    sc.GOLD_PRESENT: "true",
+                    "term_extracted_1": "hrob",
+                    "term_extracted_3": "nádoba",
+                },
+                {"file_id": "CTX1", "page": 1, "line": 2, sc.GOLD_PRESENT: "false"},
+                {"file_id": "CTX1", "page": 1, "line": 3},  # not annotated
+            ],
+        )
+    )
+    gold = sc.ranked_gold(rows)
+    assert gold == {
+        ("CTX1", 1, 1): sc.RankedGold(present=True, terms=["hrob", "nádoba"]),
+        ("CTX1", 1, 2): sc.RankedGold(present=False, terms=[]),
+    }
+
+
+@pytest.mark.parametrize(
+    ("row", "message"),
+    [
+        ({sc.GOLD_PRESENT: "maybe"}, "neither true nor false"),
+        ({sc.GOLD_PRESENT: "true", "term_extracted_2": "hrob"}, "term_extracted_1 is empty"),
+    ],
+)
+def test_an_annotation_error_is_named_by_its_line(row, message):
+    with pytest.raises(ValueError, match=message):
+        sc.ranked_gold([{"file_id": "CTX1", "page": 1, "line": 7, **row}])
+
+
+def test_a_run_is_scored_on_its_first_term_and_all_its_terms(tmp_path):
+    gold_file = _ranked_gold(
+        tmp_path / "gold.csv",
+        [
+            {
+                "file_id": "CTX1",
+                "page": 1,
+                "line": 1,
+                sc.GOLD_PRESENT: "true",
+                "term_extracted_1": "hrob",
+                "term_extracted_2": "nádoba",
+            },
+            {
+                "file_id": "CTX1",
+                "page": 1,
+                "line": 2,
+                sc.GOLD_PRESENT: "true",
+                "term_extracted_1": "hrob",
+            },
+            {
+                "file_id": "CTX1",
+                "page": 1,
+                "line": 3,
+                sc.GOLD_PRESENT: "true",
+                "term_extracted_1": "kostel",
+            },
+            {"file_id": "CTX1", "page": 1, "line": 4, sc.GOLD_PRESENT: "false"},
+        ],
+    )
+    ranked = _record(1, "nádoba")
+    ranked["enrichment"]["additional_categories"] = ["hrob"]
+    run = _run(
+        tmp_path,
+        "KW_PER_DOC_LLM_ranked",
+        [ranked, _record(2, "hrob"), _record(3, "hrad"), _record(4, lcs.META_TERM)],
+    )
+    _workbook(tmp_path / "wb.csv", [])
+    result = sc.score([run], tmp_path / "wb.csv", CONFIG, gold_file=gold_file)
+    (row,) = result["ranked"]
+    assert (row["gold_lines"], row["answered"], row["with_terms"]) == (4, 4, 3)
+    assert row["presence_accuracy"] == 1.0
+    assert row["first_term_hit"] == round(1 / 3, 3), "only line 2 names the gold first term first"
+    assert row["any_term_overlap"] == round(2 / 3, 3), "lines 1 and 2 name a gold term"
+    assert row["first_term_missed"] == round(1 / 3, 3), "line 3 names no gold first term at all"
+    assert row["terms_per_content_line"] == round(4 / 3, 2)
+    assert "## Ranked gold" in result["report"] and "Hrob" not in result["report"]
+
+
+def test_without_a_ranked_gold_nothing_is_scored_against_it(toy):
+    workbook, before, after = toy
+    assert sc.score([before, after], workbook, CONFIG)["ranked"] == []
+
+
 def test_the_cli_refuses_what_it_cannot_score(tmp_path, capsys):
     code = sc.main(
         [

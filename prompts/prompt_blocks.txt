@@ -10,6 +10,7 @@
     [on ] rule.category_from_list          ~  76 tok
     [on ] rule.most_specific               ~  51 tok
     [on ] rule.confidence                  ~  97 tok
+    [off] rule.ranked_terms                ~ 112 tok
     [on ] rule.json_only                   ~  23 tok
     [on ] vocabulary.header                ~   7 tok
     [on ] examples                         ~ 146 tok

@@ -16,7 +16,7 @@ recognised. The controlled kind needs a language-model service and is research o
 | the ATRIUM document record: its `lines[].text`, and each line's `lemma` and `upos`, which nlp-enrich writes | statistical keywords of the document and of each page; the record with its `keywords` block                                  |
 | the same record, with a language-model service configured                                                   | per line, an AMČR/TEATER term with its ids, the Czech and English keywords of the line, entity links; the `enrichment` block |
 | a plain text (`/extract_keywords_text`)                                                                     | its statistical keywords                                                                                                     |
-| nlp-enrich's CoNLL-U or TEITOK file, a line table (CSV), a `.txt`                                           | the same statistical keywords, from the service (`file`) or the command line                                                 |
+| nlp-enrich's CoNLL-U or TEITOK file, a line table (CSV), a `.txt` (both UTF-8)                              | the same statistical keywords, from the service (`file`) or the command line                                                 |
 | for the batch command line: a folder of any of the above                                                    | a summary CSV, one CSV per document and per page, the records ([outputs](docs/reference/outputs.md))                         |
 
 The record follows the hub's [document contract](https://ufal.github.io/atrium-project/ecosystem/document-contract/).
@@ -100,9 +100,9 @@ ATRIUM](https://marketplace.sshopencloud.eu/tool-or-service/j9fqxo).
 
 ## Limits and maturity
 
-- **The controlled kind is not evaluated.** The rubric is decided, but the annotated gold set does not exist yet, so
-  its categories are suggestions and its output is research output
-  ([atrium-keyword-extract#2](https://github.com/ufal/atrium-keyword-extract/issues/2)).
+- **The controlled kind is not evaluated.** The rubric is decided and a gold set was annotated (13 November 2026, kept
+  on the cluster, off this repository), but no run is scored against it yet, so its categories are suggestions and
+  its output is research output ([atrium-keyword-extract#2](https://github.com/ufal/atrium-keyword-extract/issues/2)).
 - **A constrained answer stays in the vocabulary, not on topic.** A model can be forced onto an unrelated term that
   shares the start of the word it began. A valid category can still be wrong
   ([Known limits](service/README.md#known-limits)).

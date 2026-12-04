@@ -154,6 +154,12 @@ PROMPT_GEO_GUARDRAIL=preference
 # `facet_sub` vs `facet` measures the source's second level.
 PROMPT_VOCAB_GROUPING=facet_sub
 
+# Up to how many vocabulary terms the research run names per line, the most important first
+# (atrium-keyword-extract#2, 2026-11-13). 1 is the single-term answer the service also gives;
+# 2 or 3 render the prompt's `rule.ranked_terms` and add `additional_categories` to each answer
+# (llm_run.py only: the record keeps one term per line).
+TERMS_PER_LINE=1
+
 # =============================================================================
 # Category: halves of composite labels (atrium-keyword-extract#2, Option 2)
 # =============================================================================
