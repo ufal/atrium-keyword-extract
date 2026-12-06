@@ -42,23 +42,23 @@ Three blocks always render (`role`, `rule.json_only`, `vocabulary.header`) — w
 the prompt would not state the task, the output contract, or where the terms begin.
 Everything else is gated by a flag.
 
-| Block                             | Flag                        | ~tok | Says                                                        |
-|-----------------------------------|-----------------------------|-----:|-------------------------------------------------------------|
-| `role`                            | *always*                    |   47 | who the model is, and that `<target_line>` is the subject   |
-| `task.extract`                    | `PROMPT_TASK_EXTRACT`       |   53 | pull archaeological entities, not researchers or dates      |
-| `task.select`                     | `PROMPT_TASK_SELECT`        |   25 | choose exactly one category                                 |
-| `rule.metatext`                   | `PROMPT_METATEXT_RULE`      |   79 | when to answer `Nerelevantní (meta-text)`                   |
-| `guardrail.geographic.strict`     | `PROMPT_GEO_GUARDRAIL`      |   72 | **never** a country/language/region name                    |
-| `guardrail.geographic.preference` | `PROMPT_GEO_GUARDRAIL`      |   41 | geographic terms only when the line is genuinely about them |
-| `rule.ocr_normalisation`          | `PROMPT_OCR_NORMALISATION`  |   62 | normalise OCR damage before emitting a keyword              |
-| `rule.exact_term`                 | `PROMPT_EXACT_TERM`         |   19 | use the vocabulary's exact Czech string                     |
-| `rule.category_from_list`         | `PROMPT_CATEGORY_FROM_LIST` |   76 | the category is a `- ` entry, never a heading or a keyword  |
-| `rule.most_specific`              | `PROMPT_MOST_SPECIFIC`      |   51 | the most specific entry the line supports, else broader     |
-| `rule.confidence`                 | `PROMPT_CONFIDENCE_RUBRIC`  |   97 | what each `confidence_score` range means                    |
-| `rule.ranked_terms`               | `TERMS_PER_LINE`            |  112 | above 1: up to N − 1 more terms, most important first (#2)  |
-| `rule.json_only`                  | *always*                    |   23 | reply with JSON matching the schema                         |
-| `vocabulary.header`               | *always*                    |    7 | `THEMATIC VOCABULARY:` — the terms are injected here        |
-| `examples`                        | `PROMPT_EXAMPLES`           |  146 | two worked records, one of them the meta-text case          |
+| Block                             | Flag                        | ~tok | Says                                                                                 |
+|-----------------------------------|-----------------------------|-----:|--------------------------------------------------------------------------------------|
+| `role`                            | *always*                    | 47   | who the model is, and that `<target_line>` is the subject                            |
+| `task.extract`                    | `PROMPT_TASK_EXTRACT`       | 53   | pull archaeological entities, not researchers or dates                               |
+| `task.select`                     | `PROMPT_TASK_SELECT`        | 23   | choose the most relevant category                                                    |
+| `rule.metatext`                   | `PROMPT_METATEXT_RULE`      | 79   | when to answer `Nerelevantní (meta-text)`                                            |
+| `guardrail.geographic.strict`     | `PROMPT_GEO_GUARDRAIL`      | 72   | **never** a country/language/region name                                             |
+| `guardrail.geographic.preference` | `PROMPT_GEO_GUARDRAIL`      | 41   | geographic terms only when the line is genuinely about them                          |
+| `rule.ocr_normalisation`          | `PROMPT_OCR_NORMALISATION`  | 62   | normalise OCR damage before emitting a keyword                                       |
+| `rule.exact_term`                 | `PROMPT_EXACT_TERM`         | 19   | use the vocabulary's exact Czech string                                              |
+| `rule.category_from_list`         | `PROMPT_CATEGORY_FROM_LIST` | 76   | the category is a `- ` entry, never a heading or a keyword                           |
+| `rule.most_specific`              | `PROMPT_MOST_SPECIFIC`      | 51   | the most specific entry the line supports, else broader                              |
+| `rule.confidence`                 | `PROMPT_CONFIDENCE_RUBRIC`  | 97   | what each `confidence_score` range means                                             |
+| `rule.ranked_terms`               | `TERMS_PER_LINE`            | 187  | above 1: up to N − 1 more terms, more relevant first, no twins (#2)                  |
+| `rule.json_only`                  | *always*                    | 23   | reply with JSON matching the schema                                                  |
+| `vocabulary.header`               | *always*                    | 7    | `THEMATIC VOCABULARY:` — the terms are injected here                                 |
+| `examples`                        | `PROMPT_EXAMPLES`           | 163  | two worked records, one of them the meta-text case, with their further terms above 1 |
 
 Regenerate the table with `python3 prompt_template.py --blocks`; the same line prints in
 the run banner, so a log always says what the model was told. Token figures are estimated
@@ -80,7 +80,7 @@ All live in `llm_config.txt`, all read by `prompt_template.py`.
 | `PROMPT_CATEGORY_FROM_LIST` · `PROMPT_MOST_SPECIFIC` · `PROMPT_CONFIDENCE_RUBRIC` (#2, 2026-10-16)                                           | `true` / `false`                | all `true`                  | `true`       |
 | `PROMPT_GEO_GUARDRAIL`                                                                                                                       | `strict` / `preference` / `off` | **`preference`** (M11/M12)  | `strict`     |
 | `PROMPT_VOCAB_GROUPING`                                                                                                                      | `facet_sub` / `facet` / `flat`  | `facet_sub`                 | `facet_sub`  |
-| `TERMS_PER_LINE` (#2, 2026-11-13; renders `rule.ranked_terms` above 1)                                                                       | `1` / `2` / `3`                 | `1`                         | `1`          |
+| `TERMS_PER_LINE` (#2: several terms a line are the standard, 2026-12-04; renders `rule.ranked_terms` above 1)                                | `1` to `5`                      | `3`                         | `3`          |
 
 The two columns differ in one place, deliberately. The code default is `strict` — the
 wording the pipeline used for its whole history, so a config that says nothing behaves as
@@ -234,48 +234,35 @@ is a JSON **array** of records; the template documents that array. The batch cli
 the same file; the service returns the same `enrichment` fields per line, as the items of the
 record's `enrichment` block (with `page`, `line` and a `citation`; `service/README.md`).
 
-| Field                                                                | From                                                                                                                                   |
-|----------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------|
-| `file_id`, `page`, `line`, `categ`, `quality_score`, `original_text` | the input CSV, carried through                                                                                                         |
-| `enrichment.extracted_keywords_cs`                                   | the model — Czech terms found *in the line*                                                                                            |
-| `enrichment.extracted_keywords_en`                                   | the model — same length and order as the Czech list                                                                                    |
-| `enrichment.teater_category`                                         | the model — one label from the vocabulary, or the meta-text sentinel                                                                   |
-| `enrichment.confidence_score`                                        | the model — float in [0, 1]                                                                                                            |
-| `enrichment.teater_category_ids`                                     | **attached after inference**, not generated (M7/M9)                                                                                    |
-| `enrichment.additional_categories`                                   | with `TERMS_PER_LINE` above 1 only: up to N − 1 more labels, the more important first, never the first again or the meta-text sentinel |
-| `enrichment.additional_category_ids`                                 | with `TERMS_PER_LINE` above 1 only: the id sets of those labels, in their order (M7/M9)                                                |
+| Field                                                                | From                                                                                                                                                                                |
+|----------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `file_id`, `page`, `line`, `categ`, `quality_score`, `original_text` | the input CSV, carried through                                                                                                                                                      |
+| `enrichment.extracted_keywords_cs`                                   | the model — Czech terms found *in the line*                                                                                                                                         |
+| `enrichment.extracted_keywords_en`                                   | the model — same length and order as the Czech list                                                                                                                                 |
+| `enrichment.teater_category`                                         | the model — one label from the vocabulary, or the meta-text sentinel                                                                                                                |
+| `enrichment.confidence_score`                                        | the model — float in [0, 1]                                                                                                                                                         |
+| `enrichment.teater_category_ids`                                     | **attached after inference**, not generated (M7/M9)                                                                                                                                 |
+| `enrichment.additional_categories`                                   | the model, with `TERMS_PER_LINE` above 1 (3 by default): up to N − 1 more labels, the more relevant first, never the first again, the meta-text sentinel or a twin of a label given |
+| `enrichment.additional_category_ids`                                 | **attached after inference**: the id sets of those labels, in their order (M7/M9)                                                                                                   |
 
-The model returns exactly the first four `enrichment` fields, because `build_schema` turns
-the surviving term list into a constrained enum and those four into a schema it must match.
+The model returns exactly the `enrichment` fields not marked as attached, because `build_schema`
+turns the surviving term list into a constrained enum and those fields into a schema it must match.
 Three tests hold the schema, this template and the prompt's own examples in step, so the
 three statements of the contract cannot drift apart.
 
-### Comparing vocabularies, and ranked terms (#2)
+### Several terms a line (#2)
 
-The comparison asked on 13 November (David Spáčil, motyc): the same documents over AMČR's
-vocabulary alone, TEATER's alone, and the union the pipeline reads. `--vocab` sets `VOCAB_PATH` to
-`data_samples/vocab/<vocab>_nested.json` and writes to `<OUTPUT_DIR>_<vocab>_<model>`, so the three
-runs never skip each other's documents; the paradata `config` records `VOCAB_VARIANT`, and the
-vocabulary file is an input by SHA-512:
+A line gets up to `TERMS_PER_LINE` vocabulary terms, 3 by default and 1 to 5: the most relevant in
+`teater_category` and the others in `additional_categories`, the more relevant first. That holds on every
+path, the service and its record included (atrium-keyword-extract#2: one term a line was the wrong
+requirement, 4 December). The rule forbids twins: a term already given in another spelling or word order,
+or a broader or narrower form of it. A repeat of a term and the meta-text label are dropped before the
+count; more further terms than asked for, or one outside the vocabulary, fail the line. A meta-text line has
+no further term, and `confidence_score` stays about `teater_category`.
 
-```bash
-python3 llm_run.py --vocab amcr
-python3 llm_run.py --vocab teater
-python3 llm_run.py --vocab union
-```
-
-`TERMS_PER_LINE=3` in `llm_config.txt` asks for up to three terms per line, the most important in
-`teater_category` and the others in `additional_categories` (K4TEL, 13 November). The record the
-service writes keeps one term per line: this is the research path only.
-
-`score_categories.py --gold FILE` scores the runs against the annotation format of 9 November
-(`file_id`, `page`, `line`, `is_vocab_term_present`, `term_extracted_1..3`): `ranked_scores.csv` and
-a section of `report.md` give, per run, whether a line is called content when a term applies, and
-on the lines with a term, whether the run's top term (the record's) is a gold term and whether any
-of its terms is. The gold terms count alike: several often fit a line equally, so the annotator's
-order is not a ranking (David Spáčil, 4 December). The order gives two secondary columns: the top
-term is the gold first, and the gold first is missed altogether. The gold file holds AMČR text and
-stays on the cluster (atrium-project#16); the report never copies a line.
+The vocabulary comparison of 13 November (AMČR alone, TEATER alone, the union) and its scoring against the
+gold annotations are experiments. They live on this repository's `research` branch (motyc, 4 December), not
+here.
 
 ### `teater_category_ids` — the id passthrough
 

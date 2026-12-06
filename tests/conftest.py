@@ -64,8 +64,10 @@ class StubChat:
     """The LLM backend's chat function, stubbed: records the messages, answers with ``reply``.
 
     ``reply`` takes the messages and returns the model's raw text (or raises, like a failing
-    backend). The default labels a target line by the first vocabulary term it contains, from
-    the few the tests use, and anything else as meta-text — a schema-valid answer either way.
+    backend). The default labels a target line by the vocabulary terms it contains, from the few
+    the tests use, in that order: the first as ``teater_category`` and the others as
+    ``additional_categories`` (atrium-keyword-extract#2), and anything else as meta-text, with no
+    further term — a schema-valid answer either way.
     """
 
     LABELS = (("kostel", "kostel"), ("zámek", "zámek (sídlo elity)"), ("keramik", "keramika"))
@@ -84,22 +86,24 @@ class StubChat:
         import json
 
         line = cls.target(messages).lower()
-        for needle, label in cls.LABELS:
-            if needle in line:
-                return json.dumps(
-                    {
-                        "extracted_keywords_cs": [needle],
-                        "extracted_keywords_en": [needle],
-                        "teater_category": label,
-                        "confidence_score": 0.8,
-                    },
-                    ensure_ascii=False,
-                )
+        found = [(needle, label) for needle, label in cls.LABELS if needle in line]
+        if found:
+            return json.dumps(
+                {
+                    "extracted_keywords_cs": [needle for needle, _ in found],
+                    "extracted_keywords_en": [needle for needle, _ in found],
+                    "teater_category": found[0][1],
+                    "additional_categories": [label for _, label in found[1:]],
+                    "confidence_score": 0.8,
+                },
+                ensure_ascii=False,
+            )
         return json.dumps(
             {
                 "extracted_keywords_cs": ["x"],
                 "extracted_keywords_en": ["x"],
                 "teater_category": "Nerelevantní (meta-text)",
+                "additional_categories": [],
                 "confidence_score": 1.0,
             },
             ensure_ascii=False,

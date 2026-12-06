@@ -1636,3 +1636,73 @@ Documentation only; no code, test or configuration change.
   (`tests/test_vocab_release_stamp.py`); the vocabularies are unchanged.
 * **Checks:** `check_version.py --tag v2.0.2-beta --require-tag` passes; the fast suite passes.
 * **Not pushed.**
+
+## 2026-12-04 — #2: several vocabulary terms a line, the standard; the comparison tooling to `research`
+
+* **Asked (the user, 12-04):** one term per text line was the wrong requirement; several terms a line become the
+  standard of the LLM-based controlled kind, 3 by default and at most 5, in the record too, with a prompt that forbids
+  twins. motyc the same day (#2, `7411504181`): experiments and their flags stay off the main line, which carries
+  durable decisions only; so #2's comparison tooling moves to the `research` branch (the user, `7411736657`).
+* **Changed:**
+  * `prompt_template.py`: `DEFAULT_TERMS_PER_LINE = 3` (also for a config without the key), `MAX_TERMS_PER_LINE = 5`;
+    the examples' `{additional_categories}` lines. `llm_config.txt`: `TERMS_PER_LINE=3`. `prompts/system_prompt.txt`:
+    `task.select` without SINGLE; `rule.ranked_terms` with the twin rule and `[]` on meta-text; the committed sheets and
+    `output_template.json` follow.
+  * `llm_client_shared.py`, one copy for every path: `build_schema(…, terms_per_line, variants_in_enum)` with
+    `additional_categories` (required in the decoder's schema, `[]` when a reply leaves it out; repeats and the
+    meta-text label dropped before the count); `answer_dump()` (from `llm_utils.py`) with the meta-text rule;
+    `attach_category_ids()` with `additional_category_ids`, a same-records term dropped, a same-label term merged;
+    document mode (`build_document_schema`, `_resolve_further_terms`, `document_system_header`). `llm_run.py` keeps no
+    copy of its own (`build_schema`, `_first_letter_variants`, `_attach_category_ids` delegate).
+  * The D13 gap closed with it: the service and both clients rendered the ranked prompt but validated under a one-term
+    schema, so a further term would have been dropped. They now pass `terms_per_line`; `EnrichmentItem` declares the
+    two fields; `/info` and the service's paradata name `terms_per_line`; `service/openapi.json` re-exported.
+  * Removed (on the `research` branch, cut from `v2.0.2-beta`): `llm_run.py --vocab` with `VOCAB_VARIANTS` and
+    `vocab_variant_config`; `score_categories.py` and its tests; `vocab_review.py --dedup` and
+    `dedup_candidates.csv` (nine review sheets now).
+  * Re-vendored from the hub's pull request: `atrium_document.schema.json`, `atrium_rocrate.py`,
+    `tests/test_atrium_rocrate.py`. The workflow pins move to the hub's merge commit after it lands.
+  * Docs: README, `service/README.md`, `docs/how-it-works.md`, `docs/development.md`, both RUNBOOKs,
+    `tests/env_contract_data.py`; the CONTRIBUTING `v2.1.0-beta` row; `plans/2.plan.md` status.
+* **Tests:** `test_llm_client_shared.py` (the shared schema, the id pass, document mode; `llm_run` keeps no copy),
+  `test_service_document_json.py` (further terms in the answer, the record and the paradata; `/info`),
+  `test_prompt_template.py` (default 3, 1 to 5, the twin rule, the examples), `test_llm_run.py`,
+  `test_controlled_live.py` (the shape); the stub answers several terms. `data_samples/vocab/context_budget.csv`
+  regenerated (the longer prompt fits about 20 fewer terms at 8k and 32k).
+* **Not pushed.**
+
+## 2026-12-06 — the research split: the GPU path, the vocabulary review, the prompt alternatives and the decision models leave `test`
+
+* **Asked (the user, 12-04):** the default branches carry the production tool only; experimental code and docs
+  live on a `research` branch in every tool repository (motyc on #2, `7411504181`; the user, `7411736657`).
+* **Moved to `research`:**
+  * the GPU research path: `llm_run.py`, `llm_utils.py`, `requirements_llm.txt`, the Dockerfile's `llm` target,
+    `llm-image.yml`, `gpu-inference.yml`, compose `kw-llm` (both files), the GPU keys of `llm_config.txt`
+    (`MODEL_KEY`, `HF_TOKEN`, `PREFILL_CHUNK_SIZE`, `REUSE_PROMPT_CACHE`, the inference overrides), four tests and
+    parts of two; `build_schema`'s `variants_in_enum`; the env-contract entries `HF_TOKEN` and
+    `PYTORCH_CUDA_ALLOC_CONF`;
+  * its sample runs: `data_samples/KW_PER_DOC_LLM_*` (22 folders); `ker_data/`;
+  * the vocabulary review: `vocab_review.py`, `corpus_review.py`, their tests, the eight review sheets, the four
+    corpus sheets, both decision packages, §2–3 of `data_samples/vocab/RUNBOOK.md`, the sheet gate of
+    `vocab-drift.yml` and `test_docs.py`'s sheet test;
+  * the decision models (#3, atrium-project#83): `dm_run.py`, `decision_client.py`, `decisions/`,
+    `docs/reference/parked.md`, three tests with the parity pin, `para-drift.yml`'s `vendored-from` entry, the
+    `decision_model` row, `DECISION_*`.
+* **The prompt's decided settings:** the geographic guardrail always renders its `preference` block and the
+  vocabulary its facet-and-sub-group layout. `PROMPT_GEO_GUARDRAIL` and `PROMPT_VOCAB_GROUPING` leave `llm_config.txt`;
+  a config that sets another value is refused (`TemplateError`, so a client exits and the service does not start its
+  controlled kind). The `strict` block and `prompts/prompt_guardrail_diff.txt` moved. `prompt_full.txt` and
+  `prompt_preview.txt` are byte-identical; `prompt_blocks.txt` loses the `[off]` strict line. `/info` keeps
+  `geo_guardrail` and `vocabulary_grouping`; `service/openapi.json` changes only their descriptions.
+* **Stays:** the harvest and build (`vocab_sources.py`, `vocab_build.py`, `vocab-refresh.yml`, the build half of
+  `vocab-drift.yml`), the files the service reads, `composite_halves.csv` (data; its generator is on `research`),
+  `vocab_manager.py`, the batch clients, `docker-compose.gpu.yaml` for KeyBERT.
+* **Vocabulary sidecars:** `taxonomy_config.json`'s comments name the moved files, so the three `*.meta.json` carry its
+  new SHA-256 and a new `generated_utc`; `vocab_build.py --from-flat --skos --check` passes, no term moved.
+* **Docs:** README, usage, how-it-works, development, licences, the service README, `data_samples/README.md`, both
+  RUNBOOKs, CONTRIBUTING (the `research` row and section; the `v2.1.0-beta` row); plans 2 and 3.
+* **CI:** `max-skips` 7 → 6: the decision-parity test that skipped is gone.
+* **Branch:** `research` (`9b5d588`, `v2.0.2-beta`) moves to `test` with #2's tooling restored from `v2.0.2-beta` and
+  `llm_run.py --vocab` put back on #20's `llm_run.py`, before this pull request merges; afterwards it takes fixes
+  from `test` file by file, never by merge or rebase.
+* **Not pushed.**

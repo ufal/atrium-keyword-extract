@@ -40,8 +40,10 @@ One prompt serves every path. It is [`prompts/system_prompt.txt`](../prompts/sys
 `PROMPT_*` flags of `llm_config.txt` select ([`prompts/RUNBOOK.md`](../prompts/RUNBOOK.md) explains each), followed by
 the vocabulary and the examples. `python3 prompt_template.py --preview` prints it.
 
-Each answer carries the AMČR/TEATER records behind the chosen term (`teater_category_ids`). A homonym the vocabulary
-build qualified (`zámek (sídlo elity)`) comes back as its plain label.
+A line gets up to `TERMS_PER_LINE` terms, 3 by default and at most 5: the most relevant in `teater_category`, the
+others in `additional_categories`, the more relevant first (atrium-keyword-extract#2). Each term carries the AMČR/TEATER
+records behind it (`teater_category_ids`, `additional_category_ids`). A homonym the vocabulary build qualified
+(`zámek (sídlo elity)`) comes back as its plain label.
 
 | Path                                               | Model                                    | Reads                                                        | Writes                                                          |
 |----------------------------------------------------|------------------------------------------|--------------------------------------------------------------|-----------------------------------------------------------------|
@@ -61,5 +63,3 @@ The vocabulary:
   vocabularies are **CC0**. Every release attaches the build as `atrium-vocabulary-<version>.zip` with its `.sha256`,
   which the translator and the end-to-end test read.
 * `corpus_review.py` is the vocabulary-gap review used for the TEATER experiment.
-* `score_categories.py` reports the category picks of `llm_run.py` runs, run by run: lines missing, forced labels,
-  confidence spread, agreement between runs, and a re-run against its earlier run. It needs no torch.

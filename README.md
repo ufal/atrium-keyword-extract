@@ -11,13 +11,13 @@ recognised. The controlled kind needs a language-model service and is research o
 
 ## Inputs and outputs
 
-| Input                                                                                                       | Output                                                                                                                       |
-|-------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------|
-| the ATRIUM document record: its `lines[].text`, and each line's `lemma` and `upos`, which nlp-enrich writes | statistical keywords of the document and of each page; the record with its `keywords` block                                  |
-| the same record, with a language-model service configured                                                   | per line, an AMČR/TEATER term with its ids, the Czech and English keywords of the line, entity links; the `enrichment` block |
-| a plain text (`/extract_keywords_text`)                                                                     | its statistical keywords                                                                                                     |
-| nlp-enrich's CoNLL-U or TEITOK file, a line table (CSV), a `.txt` (both UTF-8)                              | the same statistical keywords, from the service (`file`) or the command line                                                 |
-| for the batch command line: a folder of any of the above                                                    | a summary CSV, one CSV per document and per page, the records ([outputs](docs/reference/outputs.md))                         |
+| Input                                                                                                       | Output                                                                                                                                                            |
+|-------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| the ATRIUM document record: its `lines[].text`, and each line's `lemma` and `upos`, which nlp-enrich writes | statistical keywords of the document and of each page; the record with its `keywords` block                                                                       |
+| the same record, with a language-model service configured                                                   | per line, up to three AMČR/TEATER terms with their ids, the most relevant first, the Czech and English keywords of the line, entity links; the `enrichment` block |
+| a plain text (`/extract_keywords_text`)                                                                     | its statistical keywords                                                                                                                                          |
+| nlp-enrich's CoNLL-U or TEITOK file, a line table (CSV), a `.txt` (both UTF-8)                              | the same statistical keywords, from the service (`file`) or the command line                                                                                      |
+| for the batch command line: a folder of any of the above                                                    | a summary CSV, one CSV per document and per page, the records ([outputs](docs/reference/outputs.md))                                                              |
 
 The record follows the hub's [document contract](https://ufal.github.io/atrium-project/ecosystem/document-contract/).
 Lines labelled `Trash` or `Empty` are left out. `keywords.py` and the service read every input
@@ -82,8 +82,9 @@ The batch command line, `keywords.py`, extracts the statistical keywords of a wh
 The statistical kind runs one of three methods over the record's text, for the whole document and page by page:
 KeyBERT (the default), YAKE, or KER, the legacy method, which counts lemmas. Every keyword carries its method, score
 and rank, and scores compare only within a method. The controlled kind sends each line to a language model, with a
-prompt that carries the whole vocabulary. The model's answer is constrained to the vocabulary's 4,711 terms. The
-chosen term is written with its AMČR and TEATER ids. The details, and the batch and research paths:
+prompt that carries the whole vocabulary. The model's answer is constrained to the vocabulary's 4,711 terms. A line
+gets up to three terms (`TERMS_PER_LINE`, at most five), the most relevant first, each written with its AMČR and
+TEATER ids. The details, and the batch and research paths:
 [docs/how-it-works.md](docs/how-it-works.md).
 
 ## Where it fits in ATRIUM

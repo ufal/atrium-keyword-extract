@@ -516,20 +516,33 @@ def test_validate_llm_output_returns_the_vocabulary_spelling_with_its_ids():
     assert meta["extracted_keywords_cs"] == [] and meta["extracted_keywords_en"] == []
 
 
-def _llm_run_first_letter_variants():
-    """llm_run._first_letter_variants, compiled from its source: importing llm_run needs torch."""
+def test_llm_run_keeps_no_copy_of_the_shared_answer_logic():
+    """The GPU path and the service accept the same spellings and answer the same schema
+    (atrium-keyword-extract#2): llm_run takes both from this module. Read from its source, since
+    importing llm_run needs torch."""
     import ast
-    import typing
 
-    source = (Path(__file__).resolve().parent.parent / "llm_run.py").read_text(encoding="utf-8")
-    fn = next(
-        node
-        for node in ast.parse(source).body
-        if isinstance(node, ast.FunctionDef) and node.name == "_first_letter_variants"
+    tree = ast.parse(
+        (Path(__file__).resolve().parent.parent / "llm_run.py").read_text(encoding="utf-8")
     )
-    namespace = {"Dict": typing.Dict, "List": typing.List}
-    exec(compile(ast.Module(body=[fn], type_ignores=[]), "llm_run.py", "exec"), namespace)
-    return namespace["_first_letter_variants"]
+    aliases = {
+        target.id: node.value.id
+        for node in tree.body
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Name)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+    assert aliases.get("_first_letter_variants") == "first_letter_variants"
+    functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
+    assert "_first_letter_variants" not in functions
+    calls = {
+        node.func.id
+        for name in ("build_schema", "_attach_category_ids")
+        for node in ast.walk(functions[name])
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+    }
+    assert {"_shared_build_schema", "attach_category_ids"} <= calls
+    assert not any(isinstance(node, ast.ClassDef) for node in ast.walk(functions["build_schema"]))
 
 
 @pytest.mark.parametrize(
@@ -541,17 +554,14 @@ def _llm_run_first_letter_variants():
         ["kostel", "kostel", "\u212aelvin", "Kelvin", "ßtraße"],
     ],
 )
-def test_first_letter_variants_match_llm_run(labels):
-    """The GPU path and the service must accept the same spellings."""
-    assert lcs.first_letter_variants(labels) == _llm_run_first_letter_variants()(labels)
-
-
-def test_first_letter_variants_match_llm_run_on_the_shipped_vocabulary():
-    import prompt_template
-
-    vocab = json.loads(prompt_template.DEFAULT_VOCAB.read_text(encoding="utf-8"))
-    labels = [t["cs"] for t in prompt_template.vocabulary_terms(vocab, None)]
-    assert lcs.first_letter_variants(labels) == _llm_run_first_letter_variants()(labels)
+def test_a_first_letter_variant_is_its_label_with_the_other_case(labels):
+    """Each variant differs from its label in the case of the first letter only, is no label
+    itself, and a variant two labels would share is left out."""
+    variants = lcs.first_letter_variants(labels)
+    for variant, label in variants.items():
+        assert label in labels and variant not in labels
+        assert variant[1:] == label[1:] and variant[:1] == label[:1].swapcase()
+    assert "Slované" not in variants and "slované" not in variants
 
 
 def test_build_document_schema_defaults_to_empty_items():
@@ -1599,3 +1609,131 @@ def test_the_files_a_run_reads_are_input_entries(tmp_path):
     source = (Path(__file__).resolve().parent.parent / "llm_run.py").read_text(encoding="utf-8")
     assert '"sha512": prompt' not in source and "hashlib.sha256" not in source
     assert "logger.add_input_files(*run_input_files(" in source
+
+
+# ── several terms a line (atrium-keyword-extract#2, 2026-12-04) ────────────────────────────
+
+_MULTI_TERMS = ["kostel", "hradiště", "jáma odpadní/jímka", "Nerelevantní (meta-text)", "sonda"]
+_MULTI_HALVES = {"jímka": "jáma odpadní/jímka"}
+
+
+def _answer(**fields):
+    base = {"extracted_keywords_cs": ["k"], "extracted_keywords_en": ["k"], "confidence_score": 0.8}
+    return json.dumps({**base, **fields}, ensure_ascii=False)
+
+
+def test_the_further_terms_are_required_of_a_decoder_and_capped():
+    """A guided decoder must write the list; its length is TERMS_PER_LINE - 1. At one term a line
+    the schema has no list at all."""
+    schema = build_schema(_MULTI_TERMS, _MULTI_HALVES, 3).model_json_schema()
+    assert "additional_categories" in schema["required"]
+    assert schema["properties"]["additional_categories"]["maxItems"] == 2
+    assert (
+        "additional_categories"
+        not in build_schema(_MULTI_TERMS, _MULTI_HALVES, 1).model_json_schema()["properties"]
+    )
+
+
+def test_a_reply_without_the_list_names_no_further_term():
+    """json_object mode sends no schema: a reply that leaves the list out keeps its line."""
+    out = validate_llm_output(
+        _answer(teater_category="kostel"), build_schema(_MULTI_TERMS, _MULTI_HALVES, 3), "d", 1, 1
+    )
+    assert out["teater_category"] == "kostel" and out["additional_categories"] == []
+
+
+def test_further_terms_take_the_vocabularys_spelling_and_drop_repeats_before_the_count():
+    model = build_schema(_MULTI_TERMS, _MULTI_HALVES, 3)
+    reply = _answer(
+        teater_category="kostel",
+        additional_categories=[
+            "Hradiště",
+            "kostel",
+            "Nerelevantní (meta-text)",
+            "hradiště",
+            "jímka",
+        ],
+    )
+    out = validate_llm_output(reply, model, "d", 1, 1)
+    assert out["additional_categories"] == ["hradiště", "jáma odpadní/jímka"]
+
+
+def test_more_distinct_further_terms_than_asked_for_fail_the_line():
+    model = build_schema(_MULTI_TERMS, _MULTI_HALVES, 2)
+    reply = _answer(teater_category="kostel", additional_categories=["hradiště", "sonda"])
+    with pytest.raises(ValueError, match="Persistent validation error"):
+        validate_llm_output(reply, model, "d", 1, 1)
+
+
+def test_a_meta_text_line_keeps_no_keyword_and_no_further_term():
+    model = build_schema(_MULTI_TERMS, _MULTI_HALVES, 3)
+    reply = _answer(teater_category="Nerelevantní (meta-text)", additional_categories=["sonda"])
+    out = validate_llm_output(reply, model, "d", 1, 1)
+    assert out["additional_categories"] == [] and out["extracted_keywords_cs"] == []
+
+
+def test_further_terms_get_their_records_in_order_and_the_same_concept_goes():
+    """One id list per further term; a term standing for exactly an earlier term's records is that
+    concept again and goes; two qualified labels of one spelling become one term with both records."""
+    id_lookup = {
+        "kostel": [{"source": "amcr", "id": "HES-1"}],
+        "chrám": [{"source": "amcr", "id": "HES-1"}],
+        "zámek (sídlo)": [{"source": "teater", "id": "T1"}],
+        "zámek (zámek)": [{"source": "amcr", "id": "HES-2"}],
+        "sonda": [{"source": "amcr", "id": "HES-3"}],
+    }
+    strip = {"zámek (sídlo)": "zámek", "zámek (zámek)": "zámek"}
+    results = [
+        {
+            "enrichment": {
+                "teater_category": "kostel",
+                "additional_categories": ["chrám", "zámek (sídlo)", "zámek (zámek)", "sonda"],
+            }
+        }
+    ]
+    lcs.attach_category_ids(results, id_lookup, strip)
+    enrichment = results[0]["enrichment"]
+    assert enrichment["additional_categories"] == ["zámek", "sonda"]
+    assert enrichment["additional_category_ids"] == [
+        [{"source": "teater", "id": "T1"}, {"source": "amcr", "id": "HES-2"}],
+        [{"source": "amcr", "id": "HES-3"}],
+    ]
+    assert id_lookup["zámek (sídlo)"] == [{"source": "teater", "id": "T1"}], (
+        "the lookup is not mutated"
+    )
+    off = [{"enrichment": {"teater_category": "kostel", "additional_categories": ["sonda"]}}]
+    lcs.attach_category_ids(off, id_lookup, strip, emit_ids=False)
+    assert "additional_category_ids" not in off[0]["enrichment"]
+    assert off[0]["enrichment"]["additional_categories"] == ["sonda"]
+
+
+def test_the_document_header_names_the_further_terms_above_one():
+    assert "additional_categories" not in lcs.document_system_header(1)
+    header = lcs.document_system_header(3)
+    assert "additional_categories: a JSON ARRAY of at most 2 other entries" in header
+    assert header.index("confidence_score") < header.index("additional_categories")
+
+
+def test_a_document_item_keeps_its_further_terms_and_an_unknown_one_fails_the_document():
+    model = build_document_schema(_MULTI_TERMS, _MULTI_HALVES, 3)
+    good = {
+        "locator": "a",
+        "page": "1",
+        "teater_category": "kostel",
+        "confidence_score": 0.7,
+        "additional_categories": ["Hradiště", "jímka"],
+    }
+    validated, dropped = lcs._repair_document_response(
+        json.dumps({"items": [good]}, ensure_ascii=False), model, "d"
+    )
+    assert dropped == []
+    assert lcs.answer_dump(validated.items[0])["additional_categories"] == [
+        "hradiště",
+        "jáma odpadní/jímka",
+    ]
+    bad = dict(good, additional_categories=["chrám", "kostel", "sonda", "hradiště"])
+    validated, dropped = lcs._repair_document_response(
+        json.dumps({"items": [bad]}, ensure_ascii=False), model, "d"
+    )
+    assert any("'chrám' is not in the vocabulary" in reason for reason in dropped)
+    assert any("further terms, at most 2" in reason for reason in dropped)

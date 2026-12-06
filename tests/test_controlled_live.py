@@ -116,6 +116,7 @@ def answer(live):
     for item in body.get("enrichment", {}).get("items", []):
         print(
             f"P{item['page']} L{item['line']}: {item['teater_category']!r} "
+            f"+ {item.get('additional_categories')} "
             f"cs={item.get('extracted_keywords_cs')} en={item.get('extracted_keywords_en')}"
         )
     return body
@@ -148,6 +149,20 @@ def test_every_line_was_answered_within_the_vocabulary(answer):
     # The schema allows only vocabulary terms and the meta-text label; two lines about a church
     # and pottery both answered as meta-text would mean the model is not reading the vocabulary.
     assert any(i["teater_category"] != META for i in items), items
+
+
+def test_every_line_has_its_further_terms_in_the_shape_the_record_declares(answer):
+    """Several terms a line are the standard (atrium-keyword-extract#2): a list of at most two
+    further terms (three a line by default), never the first again, with one id list per term.
+    How many a model names is not asserted: that is a question of the model, not the service."""
+    for item in answer["enrichment"]["items"]:
+        further = item["additional_categories"]
+        assert isinstance(further, list) and len(further) <= 2, item
+        assert item["teater_category"] not in further and META not in further, item
+        if item["teater_category"] == META:
+            assert further == [], item
+        if "additional_category_ids" in item:
+            assert len(item["additional_category_ids"]) == len(further), item
 
 
 def test_the_record_comes_back_with_its_blocks_and_passes_layer_d(answer):
