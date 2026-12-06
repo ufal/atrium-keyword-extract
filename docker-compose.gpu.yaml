@@ -1,7 +1,6 @@
 # GPU override — combine with docker-compose.yaml:
 #   docker compose -f docker-compose.yaml -f docker-compose.gpu.yaml run --rm kw
 #   docker compose -f docker-compose.yaml -f docker-compose.gpu.yaml --profile api up kw-api
-#   docker compose -f docker-compose.yaml -f docker-compose.gpu.yaml --profile llm run --rm kw-llm
 #
 # KeyBERT uses the first GPU when there is one (the AMČR plan gives it the first GPU, shared with
 # page-classification and ocr-postprocess). Requires NVIDIA Container Toolkit on the host:
@@ -29,16 +28,4 @@ services:
           devices:
             - driver: nvidia
               count: 1
-              capabilities: [gpu]
-
-  kw-llm:
-    profiles: [llm]
-    environment:
-      NVIDIA_VISIBLE_DEVICES: all
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
               capabilities: [gpu]

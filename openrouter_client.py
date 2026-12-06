@@ -1,20 +1,18 @@
 """
 openrouter_client.py — Remote LLM-as-a-service backend (BACKEND=openrouter).
 
-Reuses the same quality filter, context-window builder, archaeological
-schema, and validate_llm_output() as the transformers/vLLM engine (via
-llm_client_shared.py — see that module's docstring for why this is a
-duplicate front-end rather than an import of llm_utils.py/llm_run.py).
+The quality filter, context-window builder, archaeological schema and
+validate_llm_output() are llm_client_shared.py's, shared with ollama_client.py and the
+service's controlled kind.
 
-The prompt is the GPU path's: prompts/system_prompt.txt under the PROMPT_* flags of
-the config file (llm_config.txt), with the vocabulary laid out per PROMPT_VOCAB_GROUPING,
-and every result carries teater_category_ids (EMIT_CATEGORY_IDS) with a bracketed
+The prompt is prompts/system_prompt.txt under the PROMPT_* flags of the config file
+(llm_config.txt), with the vocabulary under it, and every result carries teater_category_ids (EMIT_CATEGORY_IDS) with a bracketed
 homonym's qualifier stripped back off. A run refuses to start when the configured
 guardrail wording contradicts the vocabulary (llm_client_shared.prompt_contradictions).
 
 Two input modes, dispatched by file name:
   * .csv / *.teitok.xml / *.document.json — line-level enrichment, one OpenRouter call
-    per qualifying line (matches the transformers/vLLM backends' contract); a record
+    per qualifying line (as ollama_client.py); a record
     (the record after nlp-enrich) is read through its lines[] and is also the default
     baseline of --document-json-out.
   * .md / .txt — whole-document enrichment, one OpenRouter call per document (see
@@ -84,8 +82,7 @@ OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 # The reply cap and the tokens kept free for it are limits since atrium-project#53
 # (tool_limits.py: LLM_MAX_NEW_TOKENS, read on every call). These names are their values
-# at import, kept for the callers that read them; llm_utils.py (the torch path) keeps its
-# own copy of the default, 2048.
+# at import, kept for the callers that read them.
 MAX_NEW_TOKENS = tool_limits.LLM_MAX_NEW_TOKENS.get()
 CONTEXT_RESERVED = tool_limits.reserved_tokens()
 #: --context-window default: the window the service also assumes for this backend.
@@ -322,7 +319,7 @@ def main(argv: Optional[List[str]] = None) -> None:
     min_char_count = int(config.get("MIN_CHAR_COUNT", "3"))
     min_char_non_text = int(config.get("MIN_CHAR_NON_TEXT", "8"))
     min_alpha_ratio_non_text = float(config.get("MIN_ALPHA_RATIO_NON_TEXT", "0.40"))
-    # M7 (issue #6): the id passthrough stays behind a switch, as in llm_run.py.
+    # M7 (issue #6): the id passthrough stays behind a switch.
     emit_category_ids = config.get("EMIT_CATEGORY_IDS", "true").lower() == "true"
 
     provider_block = _build_provider_block(
@@ -505,8 +502,8 @@ def main(argv: Optional[List[str]] = None) -> None:
             # baseline named `CTX000000001.teitok.document.json`, which no upstream tool
             # ever writes, so DocumentRecord.open() fell back to rule 3 and DISCARDED every
             # upstream block (pages/lines/entities/translations) — emitting an orphan record
-            # under a doc_id nothing else in the pipeline uses. llm_run.py has always
-            # derived it correctly; this loop and ollama_client.py's were the two that did not.
+            # under a doc_id nothing else in the pipeline uses. This loop and ollama_client.py's
+            # were the two that did not derive it.
             doc_id = canonical_doc_id(f)
             out_file = output_dir / f"{doc_id}_enriched.json"
             if out_file.exists():

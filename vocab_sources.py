@@ -96,7 +96,7 @@ _TEATER_NOTE_KEY = "comment_title"
 #   relatedMatch - associative, no hierarchy claimed.
 #
 # `exact_match` keeps its name and its exact previous contents, so every existing
-# consumer (vocab_review._aat_verdict, collision_review.csv) is untouched.
+# consumer is untouched.
 AMCR_MAPPING_RELATIONS: Dict[str, str] = {
     "skos:exactMatch": "exact_match",
     "skos:closeMatch": "close_match",
@@ -1060,11 +1060,12 @@ def _term_pair(
 def group_by_label(records: Iterable[VocabRecord]) -> Dict[str, List[VocabRecord]]:
     """Group records that would collide under the same ``cs`` enum key.
 
-    This is the single definition of "what counts as a collision group" — the same
-    grouping :func:`to_term_pairs` dedups or splits, and what ``vocab_review.py``
-    reports on for human review. Records without ``cs``/``en``, and TEATER depth-1
-    branch roots (numbered section titles, not concepts — "5) Chronologie"), never
-    enter a group at all, matching what actually reaches the vocabulary.
+    This is the single definition of "what counts as a collision group" — the same grouping
+    :func:`to_term_pairs` dedups or splits, and what the review tool (``vocab_review.py``,
+    on the ``research`` branch) reports on for human review. Records without ``cs``/``en``,
+    and TEATER depth-1 branch roots (numbered section titles, not concepts — "5)
+    Chronologie"), never enter a group at all, matching what actually reaches the
+    vocabulary.
 
     Sorted by :func:`record_sort_key` before grouping, so the group's own member
     order — and therefore which member :func:`to_term_pairs` picks as its default

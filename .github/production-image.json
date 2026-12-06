@@ -11,9 +11,8 @@
     "is in the closure since 2026-10-07: llm_client_shared.py and the two backend clients",
     "(openrouter_client.py, ollama_client.py) call an inference service, prompt_template.py",
     "renders prompts/system_prompt.txt, and vocab_manager.py reads the built vocabulary and",
-    "resolves entities[].pid; the image carries no model weights. The research GPU path",
-    "(llm_run.py, llm_utils.py) and the vocabulary build and review tools (vocab_build.py,",
-    "vocab_sources.py, vocab_review.py, corpus_review.py) stay out of it. api_util/teitok_read.py",
+    "resolves entities[].pid; the image carries no model weights. The vocabulary build tools",
+    "(vocab_build.py, vocab_sources.py) stay out of it. api_util/teitok_read.py",
     "and bbox_scale.py are nlp-enrich's, pinned by tests/test_vendored_teitok_parity.py."
   ],
   "image": "ghcr.io/ufal/atrium-keyword-extract-api",

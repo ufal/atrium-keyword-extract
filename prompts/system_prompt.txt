@@ -8,15 +8,14 @@
 #   PROMPT_TASK_EXTRACT · PROMPT_TASK_SELECT · PROMPT_METATEXT_RULE
 #   PROMPT_OCR_NORMALISATION · PROMPT_EXACT_TERM · PROMPT_CATEGORY_FROM_LIST
 #   PROMPT_MOST_SPECIFIC · PROMPT_CONFIDENCE_RUBRIC · PROMPT_EXAMPLES   -> true / false
-#   PROMPT_GEO_GUARDRAIL -> strict | preference | off
 #   TERMS_PER_LINE -> 1 to 5 (3 by default): above 1, `rule.ranked_terms` renders, with
 #   {max_additional} as TERMS_PER_LINE - 1, and the examples' {additional_categories} and
 #   {additional_categories_none} lines show the further terms; at 1 those lines go (#2)
-# PROMPT_VOCAB_GROUPING lays out the term list; PROMPT_TEMPLATE names this file.
+# PROMPT_TEMPLATE names this file.
 #
-# `role`, `rule.json_only` and `vocabulary.header` always render. The vocabulary term
-# list is injected immediately after `vocabulary.header`; everything below it (the
-# examples) is appended after the terms.
+# `role`, `guardrail.geographic.preference`, `rule.json_only` and `vocabulary.header`
+# always render. The vocabulary term list is injected immediately after
+# `vocabulary.header`; everything below it (the examples) is appended after the terms.
 #
 # A body's trailing blank lines are normalised away and exactly one newline is added,
 # so stripping trailing whitespace cannot change the prompt. A LEADING blank line is
@@ -33,9 +32,6 @@ You are an expert archaeological data extractor. Analyze the MARKED LINE enclose
 
 [[rule.metatext]]
 CRITICAL: If the marked line is purely administrative, a table of contents, a generic heading (e.g. page numbers, titles, author names, 'Práce:', 'Obsah:', literature references) or lacks direct archaeological context, you MUST select 'Nerelevantní (meta-text)'.
-
-[[guardrail.geographic.strict]]
-NEVER select a country name, language name, or geographic region name as the teater_category for any line — including administrative lines. For any line that lacks direct archaeological significance, you MUST use 'Nerelevantní (meta-text)'.
 
 [[guardrail.geographic.preference]]
 Select a geographic, ethnic or dynastic term only when the line is genuinely about it; prefer an archaeological content term otherwise.

@@ -43,14 +43,13 @@ jobs:
       hf-model-cache: false
       # base  -> ghcr.io/ufal/atrium-keyword-extract       (batch CLI, keywords.py)
       # api   -> ghcr.io/ufal/atrium-keyword-extract-api   (python -m service.api, $PORT)
-      # The `llm` target (the research LLM batch, GPU) is not built here and never published: compose
-      # builds it locally (`kw-llm`), and llm-image.yml checks that it still builds, on dispatch.
       # Targets are passed through verbatim since the template fix — "base"
       # now genuinely builds the `AS base` stage, not the last one.
       build-targets: '["base", "api"]'
-      # The test job fails when more than 7 tests skip: the pull-request run's count on 2026-12-01
-      # (the reasons are in its summary). Lower it when a skip goes; never raise it to pass a run.
-      max-skips: 7
+      # The test job fails when more than 6 tests skip: the count after the research split
+      # (2026-12-06), whose decision-parity skip left with its test (the reasons are in the run's
+      # summary). Lower it when a skip goes; never raise it to pass a run.
+      max-skips: 6
       # issue #55: only `api` is a runnable HTTP server, so only `api` gets the
       # container smoke (docker run -> wait for HEALTHCHECK healthy -> GET /health
       # and /ready -> docker stop and assert a clean exit inside the grace period).

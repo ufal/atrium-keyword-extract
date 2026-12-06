@@ -11,9 +11,8 @@
 | `DOC_LINE_CATEG/`                                  | ocr-postprocess's line tables of the same documents (`<doc>.csv`), read as plain text                                         |
 | `KW_PER_DOC_Y/`, `KW_PER_DOC_KB/`, `KW_PER_DOC_L/` | statistical keywords per document with YAKE, KeyBERT and the legacy method                                                    |
 | `keywords_summary_y.csv`, `_kb.csv`, `_l.csv`      | the same keywords, one row per document                                                                                       |
-| `KW_PER_DOC_LLM_*/`                                | the controlled kind's research runs, one folder per language model (`<doc>_enriched.json`)                                    |
 | `taxonomy_config.json`, `taxonomy_overrides.json`  | how the vocabulary is nested into a tree                                                                                      |
-| `vocab/`                                           | the AMČR and TEATER vocabularies (flat lists, nested trees, SKOS) and the build's review sheets ([RUNBOOK](vocab/RUNBOOK.md)) |
+| `vocab/`                                           | the AMČR and TEATER vocabularies (flat lists, nested trees, SKOS) and the build's audits ([RUNBOOK](vocab/RUNBOOK.md))        |
 
 The record in `RECORD/` is the synthetic one-page document the hub's end-to-end test runs, as nlp-enrich writes it.
 Extract its keywords with the service started as in the [README](../README.md#quick-start):
@@ -30,4 +29,4 @@ curl --fail-with-body -sS -X POST localhost:8000/extract_keywords \
   trees, `union.skos.ttl` and their `*.meta.json` sidecars. AMČR, their rights holder, stated it for both
   ([atrium-project#6](https://github.com/ufal/atrium-project/issues/6#issuecomment-5867861653)).
 - **Everything else here is CC BY-NC 4.0** ([LICENSE](LICENSE)): the invented documents, the keywords made from them,
-  the taxonomy files, and the vocabulary build's audits, review sheets and corpus evidence.
+  the taxonomy files, and the vocabulary build's audits and its composite-halves sheet.

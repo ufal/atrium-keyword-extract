@@ -1292,12 +1292,12 @@
           "geo_guardrail": {
             "type": "string",
             "title": "Geo Guardrail",
-            "description": "`PROMPT_GEO_GUARDRAIL`: `strict`, `preference` or `off`."
+            "description": "The geographic guardrail's wording: `preference` (a geographic, ethnic or dynastic term only when the line is about it)."
           },
           "vocabulary_grouping": {
             "type": "string",
             "title": "Vocabulary Grouping",
-            "description": "`PROMPT_VOCAB_GROUPING`: `facet_sub`, `facet` or `flat`."
+            "description": "The vocabulary's layout in the prompt: `facet_sub` (facet and sub-group headers)."
           },
           "blocks": {
             "items": {

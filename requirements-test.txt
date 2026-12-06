@@ -32,11 +32,8 @@ lxml
 # lane, which installs only the test deps, runs tests/test_api_contract.py's controlled-kind tests
 # instead of erroring at their setup.
 tqdm
-# tests/test_llm_utils.py checks the enum index against lm-format-enforcer's own parser and skipped
-# without it. Small (pure Python, with interegular); requirements_llm.txt has it for the GPU target.
-lm-format-enforcer
 # Optional heavy deps only if the suite truly needs them. transformers is installed by
 # scheduled-smoke.yml rather than here, but pulls tokenizers/safetensors, which is too much
-# for every PR. torch stays in gpu-inference.yml, where a GPU actually exists.
+# for every PR.
 # torch
 # transformers

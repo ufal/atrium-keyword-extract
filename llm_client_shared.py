@@ -4,25 +4,22 @@ TEATER vocabularies, through an inference service rather than local weights.
 
 Shared by the service's controlled kind (``service/api.py``, ``kind=controlled|both``) and the
 two batch clients (``openrouter_client.py``, ``ollama_client.py``). Their dependency set is
-requirements_remote.txt: no torch, no transformers, no vLLM — the GPU path is ``llm_run.py``.
+requirements_remote.txt: no torch, no transformers, no vLLM. The GPU path that loaded a model's
+weights (``llm_run.py``, ``llm_utils.py``) is on the ``research`` branch, with its own copies of
+the mechanics below.
 
-What it shares with that GPU path, and how:
-
-* **The prompt is not duplicated.** The instruction text is ``prompts/system_prompt.txt``,
-  rendered by ``prompt_template`` (standard library only) under the same ``PROMPT_*`` flags of
+* **The prompt is data.** The instruction text is ``prompts/system_prompt.txt``, rendered by
+  ``prompt_template`` (standard library only) under the ``PROMPT_*`` flags of
   ``llm_config.txt``, and the vocabulary is flattened and laid out by
-  ``prompt_template.vocabulary_terms`` / ``vocabulary_block`` (``PROMPT_VOCAB_GROUPING``) —
-  the functions ``llm_run.build_system_prompt`` calls. The copy of this module that came from
-  atrium-llm-enrich (atrium-digital-convert 31534d5) kept the prompt as a string literal: it
-  still sent the strict geographic guardrail after the vocabulary had reinstated the
-  geographic and cultural branches under the relaxed one (atrium-keyword-extract#2, M11/M12),
-  ignored every ``PROMPT_*`` flag, and emitted neither ``teater_category_ids`` nor the bare
-  label of a bracketed homonym (C4). :func:`category_maps` and :func:`attach_category_ids`
-  are the post-inference half ``llm_run._attach_category_ids`` has.
-* **The mechanics are duplicated, by hand**, because ``llm_utils.py`` imports torch and sets
-  PYTORCH_CUDA_ALLOC_CONF at import: config loading, row reading, the line-quality filter, the
-  context window, lenient JSON validation. Change the filter or the context window there, mirror
-  it here.
+  ``prompt_template.vocabulary_terms`` / ``vocabulary_block``. The copy of this module that
+  came from atrium-llm-enrich (atrium-digital-convert 31534d5) kept the prompt as a string
+  literal: it still sent the strict geographic guardrail after the vocabulary had reinstated
+  the geographic and cultural branches under the relaxed one (atrium-keyword-extract#2,
+  M11/M12), ignored every ``PROMPT_*`` flag, and emitted neither ``teater_category_ids`` nor
+  the bare label of a bracketed homonym (C4). :func:`category_maps` and
+  :func:`attach_category_ids` are the post-inference half.
+* **The mechanics:** config loading, row reading, the line-quality filter, the context window,
+  lenient JSON validation.
 * Token counts are estimated at 4 characters per token: no tokenizer is loaded here.
 
 Two modes. **Line mode** — one call per qualifying line, the target line marked inside its
@@ -75,7 +72,7 @@ def repo_path(value: Any) -> Path:
 
 
 # ---------------------------------------------------------------------------
-# 1. Config loader — duplicated from llm_utils.load_config
+# 1. Config loader
 # ---------------------------------------------------------------------------
 
 
@@ -123,7 +120,7 @@ def load_config(config_path: str = "llm_config.txt") -> Dict[str, str]:
 
 #: Config keys that are credentials: never written to paradata, which is published with
 #: the record (atrium-project#71). llm_config.txt may hold OPENROUTER_API_KEY (the clients read
-#: it there) or HF_TOKEN (llm_run.py does), and every run used to log the whole file.
+#: it there), and every run used to log the whole file.
 _SECRET_KEY = re.compile(r"(?:API_KEY|TOKEN|SECRET|PASSWORD)$", re.IGNORECASE)
 
 
@@ -234,7 +231,7 @@ def http_error_detail(resp: Any, limit: int = 500) -> str:
 
 
 # ---------------------------------------------------------------------------
-# 3. Line-quality filter — duplicated from llm_utils._should_process_line
+# 3. Line-quality filter
 # ---------------------------------------------------------------------------
 
 #: Lines never sent to the model. The untrustworthy ones are the hub registry's
@@ -307,7 +304,7 @@ def should_process_line(
 
 
 # ---------------------------------------------------------------------------
-# 4. Row reading — duplicated from llm_utils.read_input_rows, plus the record
+# 4. Row reading, the record included
 # ---------------------------------------------------------------------------
 
 #: The suffix of an ATRIUM record. Matched on the FULL name: the suffix of
@@ -394,13 +391,12 @@ def read_input_rows(input_path: Path) -> List[dict]:
 
 
 # ---------------------------------------------------------------------------
-# 5. Context-window builder — duplicated from llm_utils.get_context_window
+# 5. Context-window builder
 # ---------------------------------------------------------------------------
 
 
 def get_context_window(rows: List[dict], center_idx: int, window: int = 2) -> str:
-    """Build a text snippet around ``rows[center_idx]`` for the LLM user prompt.
-    See llm_utils.get_context_window — identical logic, duplicated here."""
+    """Build a text snippet around ``rows[center_idx]`` for the LLM user prompt."""
     center_row = rows[center_idx]
     center_page = center_row.get("page_num", center_row.get("page", None))
     start = max(0, center_idx - window)
@@ -452,7 +448,7 @@ def get_context_window(rows: List[dict], center_idx: int, window: int = 2) -> st
 
 
 # ---------------------------------------------------------------------------
-# 6. Lenient JSON validation — duplicated from llm_utils.validate_llm_output
+# 6. Lenient JSON validation
 # ---------------------------------------------------------------------------
 
 
@@ -505,9 +501,8 @@ def answer_dump(semantic_data: Any) -> Dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# 7. Schema + system prompt — the schema duplicated from llm_run.build_schema;
-#    the prompt rendered by prompt_template, as llm_run.build_system_prompt does,
-#    with approx_token_count() above in place of a tokenizer.
+# 7. Schema + system prompt — the prompt rendered by prompt_template, with
+#    approx_token_count() above in place of a tokenizer.
 # ---------------------------------------------------------------------------
 
 #: The one administrative label the prompt offers before every vocabulary term
@@ -545,7 +540,6 @@ def first_letter_variants(term_names: List[str]) -> Dict[str, str]:
     """Each label spelt with the other case of its first letter, mapped to the label.
 
     A variant that is itself a label, or that two labels would share, is left out.
-    ``llm_run`` uses it too (its ``_first_letter_variants`` is this function).
     """
     labels = set(term_names)
     found: Dict[str, List[str]] = {}
@@ -557,8 +551,8 @@ def first_letter_variants(term_names: List[str]) -> Dict[str, str]:
     return {variant: names[0] for variant, names in found.items() if len(names) == 1}
 
 
-#: The reviewed halves of composite labels (issue #2, Option 2), from
-#: ``vocab_review.py --composite-halves``.
+#: The reviewed halves of composite labels (issue #2, Option 2), generated on the ``research``
+#: branch by ``vocab_review.py --composite-halves``.
 COMPOSITE_HALVES_PATH = "data_samples/vocab/composite_halves.csv"
 
 
@@ -595,8 +589,8 @@ def composite_halves_from_config(config: Optional[Dict[str, str]] = None) -> Dic
     if not repo_path(configured).is_file():
         raise FileNotFoundError(
             f"ACCEPT_COMPOSITE_HALVES is on, but COMPOSITE_HALVES_PATH ({configured}) is not a "
-            "file. Write it with `python3 vocab_review.py --composite-halves`, point "
-            "COMPOSITE_HALVES_PATH at it, or set ACCEPT_COMPOSITE_HALVES=false in llm_config.txt."
+            "file. Point COMPOSITE_HALVES_PATH at the sheet (data_samples/vocab/composite_halves.csv "
+            "in a checkout), or set ACCEPT_COMPOSITE_HALVES=false in llm_config.txt."
         )
     return load_composite_halves(configured)
 
@@ -645,28 +639,23 @@ def build_schema(
     term_names: List[str],
     halves: Optional[Dict[str, str]] = None,
     terms_per_line: int = 1,
-    variants_in_enum: bool = False,
 ) -> type:
     """The answer schema of one line, on every path: the most relevant vocabulary term as
     ``teater_category`` and, with ``terms_per_line`` above 1 (``TERMS_PER_LINE``, 3 by default,
     atrium-keyword-extract#2), up to ``terms_per_line - 1`` more, the more relevant first, as
     ``additional_categories``. ``category_names()`` gives them in that order, each once.
-
-    ``variants_in_enum``: the GPU path (``llm_run``) decodes under the enum, so the case variants
-    and the accepted composite halves go into it; the clients and the service accept them after
-    the reply instead (below).
+    The case variants and the accepted composite halves are accepted after the reply (below).
     """
     _assert_vocabulary_reached_the_model(term_names)
 
     # A reply that began the category with the other case of its first letter ("Keramika")
-    # failed validation, and its line was lost. llm_run decodes under an enum that holds these
-    # variants (issue #2, 2026-10-13: a model that began a category with a capital letter could
-    # only finish it as a label spelt that way, `artefakt` as `Artemísion`); here they are
-    # accepted after the reply instead, so the schema sent to OpenRouter and Ollama stays the
-    # label enum rather than twice its size. The accepted halves of composites are mapped back
+    # failed validation, and its line was lost (issue #2, 2026-10-13: a model that began a
+    # category with a capital letter could only finish it as a label spelt that way, `artefakt`
+    # as `Artemísion`). They are accepted after the reply, so the schema sent to OpenRouter and
+    # Ollama stays the label enum rather than twice its size. The accepted halves of composites are mapped back
     # the same way (issue #2, Option 2): `jímka` is recorded as `jáma odpadní/jímka`.
     variants = {**composite_half_variants(term_names, halves), **first_letter_variants(term_names)}
-    offered = [*term_names, *variants] if variants_in_enum else list(term_names)
+    offered = list(term_names)
     TermEnum = enum.Enum("TermEnum", {f"term_{i}": name for i, name in enumerate(offered)})
 
     def spelling(value: Any) -> Any:
@@ -835,17 +824,16 @@ def _fit_vocab_prompt(
     max_tokens: int,
     skip_truncation: bool = False,
     footer: str = "",
-    grouping: Optional[str] = None,
     verbose: bool = False,
 ) -> Tuple[str, List[dict]]:
-    """Render ``terms`` between ``header`` and ``footer`` in the ``grouping`` layout,
+    """Render ``terms`` between ``header`` and ``footer``,
     binary-searching for the largest prefix that fits ``max_tokens`` if the full vocabulary
     doesn't. Returns the prompt and the surviving term dicts. ``verbose=True`` prints the
     ``[vocab]``/``[WARN]`` progress lines (the line prompt's behaviour); the document prompt
     renders silently."""
 
     def _render(term_list: List[dict]) -> str:
-        return header + prompt_template.vocabulary_block(term_list, grouping) + footer
+        return header + prompt_template.vocabulary_block(term_list) + footer
 
     full_prompt = _render(terms)
     token_count = approx_token_count(full_prompt)
@@ -897,13 +885,13 @@ def build_system_prompt(
 ) -> Tuple[str, List[str]]:
     """The line-mode system prompt and the labels it offers, in that order.
 
-    The prompt ``llm_run.build_system_prompt`` sends, with an estimated token budget: the
-    blocks of ``prompts/system_prompt.txt`` that ``prompt_config``'s ``PROMPT_*`` flags select
-    (``prompt_template.render``; the template file itself is ``PROMPT_TEMPLATE``), the vocabulary
-    laid out per ``PROMPT_VOCAB_GROUPING``, then the examples. Terms that do not fit
-    ``max_tokens`` are dropped from the end, the order being the facet priority order, which
-    is load-bearing. ``prompt_config=None`` renders the template's defaults — the strict
-    guardrail among them — so a caller holding llm_config.txt passes it.
+    The prompt the service and the clients send, with an estimated token budget: the blocks of
+    ``prompts/system_prompt.txt`` that ``prompt_config``'s ``PROMPT_*`` flags select
+    (``prompt_template.render``; the template file itself is ``PROMPT_TEMPLATE``), the
+    vocabulary, then the examples. Terms that do not fit ``max_tokens`` are dropped from the
+    end, the order being the facet priority order, which is load-bearing.
+    ``prompt_config=None`` renders the template's defaults, every flagged block on, so a caller
+    holding llm_config.txt passes it.
 
     ``excluded_themes`` names the themes to withhold, lower-cased (see
     :func:`excluded_prompt_themes`); ``None`` withholds only "Other".
@@ -919,7 +907,6 @@ def build_system_prompt(
         max_tokens,
         skip_truncation,
         footer=footer,
-        grouping=prompt_template.resolve_grouping(config),
         verbose=True,
     )
     return prompt, [t["cs"] for t in surviving]
@@ -955,7 +942,7 @@ def attach_category_ids(
     strip_map: Dict[str, str],
     emit_ids: bool = True,
 ) -> None:
-    """The post-inference pass of every path (``llm_run._attach_category_ids`` calls it).
+    """The post-inference pass of every path.
     Mutates each result's ``enrichment`` in place, in both modes.
 
     ``teater_category_ids`` is looked up under the label the model selected, which may carry
@@ -1210,9 +1197,10 @@ def build_document_system_prompt(
     prompt_config: Optional[Dict[str, str]] = None,
 ) -> Tuple[str, List[str]]:
     """The document-mode prompt: the whole-document instruction header, then the same
-    vocabulary as :func:`build_system_prompt` (same terms, same ``PROMPT_VOCAB_GROUPING``
-    layout, same truncation). The template's line-task blocks do not render here."""
+    vocabulary as :func:`build_system_prompt` (same terms, same layout, same truncation). The
+    template's line-task blocks do not render here."""
     config = prompt_config or {}
+    prompt_template.resolve_grouping(config)  # refuses a config that asks for another layout
     terms = prompt_template.vocabulary_terms(vocab_data, excluded_themes)
     prompt, surviving = _fit_vocab_prompt(
         document_system_header(prompt_template.resolve_terms_per_line(config)),
@@ -1220,7 +1208,6 @@ def build_document_system_prompt(
         max_tokens,
         skip_truncation,
         footer=_DOC_EXAMPLES_FOOTER,
-        grouping=prompt_template.resolve_grouping(config),
         verbose=False,
     )
     return prompt, [t["cs"] for t in surviving]
@@ -2106,9 +2093,9 @@ def enrich_rows(
     errors: Optional[List[str]] = None,
 ) -> Tuple[List[dict], Dict[str, int]]:
     """
-    Line-level enrichment of every qualifying row, mirroring llm_utils.process_document's
-    contract (same stats keys, same output record shape, same consecutive-error abort) so
-    results are comparable across BACKEND values.
+    Line-level enrichment of every qualifying row: the same stats keys, output record shape
+    and consecutive-error abort on every backend, so results are comparable across BACKEND
+    values.
 
     ``chat_fn`` does the actual HTTP call; everything else — filtering, context-window
     building, schema validation — is shared here. ``rows`` come from

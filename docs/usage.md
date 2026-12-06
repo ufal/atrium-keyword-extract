@@ -169,69 +169,27 @@ With either client, a document whose inference failed in part writes nothing: a 
 The run then exits 1, and its paradata say `failed`. So does a run with `--document-json-out` that has no record to
 hand back.
 
-The research run on a GPU node:
-
-```bash
-pip install -r requirements.txt -r requirements_llm.txt   # vLLM brings its own torch pin
-$EDITOR llm_config.txt     # MODEL_KEY; INPUT_DIR (line CSVs or *.teitok.xml), OUTPUT_DIR, PARADATA_DIR
-python llm_run.py --download   # where huggingface.co is reachable: MODEL_KEY into the HF cache
-python llm_run.py          # or: python llm_run.py <another config>
-```
-
-A GPU node without internet access (`HF_HUB_OFFLINE=1`) loads a model only from the Hugging Face cache. Fetch it first
-on a machine that has access, into the same `HF_HOME`; `--download KEY ...` takes several keys. The download fetches
-what a run reads (configs, tokenizer, weights; not README or LICENSE) and skips files already cached, for which
-huggingface_hub then reports 0 B. It ends with what the cache holds. A run whose model files are not all cached stops
-before loading and names what is missing.
-
-What the research run does:
-
-- It writes `<OUTPUT_DIR>_<model>/<doc_id>_enriched.json` per document, and `<doc_id>_enriched.abort.json` after ten
-  consecutive errors.
-- It skips a document whose output already exists, so a stopped job resumes. To redo an aborted document, delete its
-  two files.
-- It writes a paradata record whose `config` holds the settings of `llm_config.txt` only, with the vocabulary build
-  (tool version, terms, sources) and the prompt's settings; never a file or a folder (atrium-project#84 decision 1).
-  The files it reads (`llm_config.txt`, the vocabulary and its sidecar, the prompt template, the composite halves,
-  each document) and writes (each `_enriched.json`) are `inputs`/`outputs` entries by file name and SHA-512.
-- A run in which a document failed exits 1, and its paradata say `failed`.
-
-The whole prompt is about 58k tokens. A model served with a smaller window sees only a prefix of the vocabulary, and
-the paradata record it as `sampled`, with how many terms were left out. A line whose prompt is still over the window
-is sent with fewer neighbouring lines as context (`llm_context_window`, `split`); a line that does not fit even alone
-stops the run. The large vLLM models do this at their default `MAX_MODEL_LEN` of 16384.
-
-To keep the run fast and within memory:
-
-- vLLM computes the prompt's shared part once and reuses it (prefix caching). So does `BACKEND=transformers` with
-  `REUSE_PROMPT_CACHE=true`; without it, every line re-reads the whole prompt.
-- `PREFILL_CHUNK_SIZE` keeps the transformers prefill within a 24 GB card.
-- Hybrid models (Qwen3.5, Qwen3.6) need `flash-linear-attention`, which `requirements_llm.txt` lists. Without it their
-  linear-attention layers run on a reference kernel that is far slower and does not fit.
-
-The `llm` image carries no sample inputs, and whatever it writes outside `/data` goes with the container. Point
-`INPUT_DIR`, `OUTPUT_DIR` and `PARADATA_DIR` under `/data` in the `llm_config.txt` the compose file mounts.
+The research run on a GPU node, with local weights (`llm_run.py`), and the comparison of language models made with it
+are on the [`research` branch](https://github.com/ufal/atrium-keyword-extract/blob/research/docs/usage.md#run-the-controlled-kind-from-the-command-line).
 
 ## Run the Docker images
 
-The Dockerfile has three targets. A release publishes the first two; the `llm` image is built locally:
+The Dockerfile has two targets, and a release publishes both:
 
 | Target | Image                                     | What it is                                                          |
 |--------|-------------------------------------------|---------------------------------------------------------------------|
 | `api`  | `ghcr.io/ufal/atrium-keyword-extract-api` | the service, both kinds — **the production image** (no LLM weights) |
 | `base` | `ghcr.io/ufal/atrium-keyword-extract`     | the batch CLI (`keywords.py`)                                       |
-| `llm`  | `atrium-keyword-extract-llm:local`        | the research LLM batch run, GPU; compose builds it (`kw-llm`)       |
 
 The batch image passes its arguments to `keywords.py` (`docker run IMAGE -i /data/UDP -m yake`). Its entry point,
 the hub-canonical `container_entrypoint.py`, names `keywords.py` by its absolute path: a first argument that names a
 shell or Python runs that program instead (`docker run IMAGE /bin/sh job.sh`), so a job script can run in the image.
 Only those interpreters run, so an input folder that happens to be called `sh`
-is still a folder; the `llm` image does the same for `llm_run.py`.
+is still a folder.
 
 ```bash
 docker compose --profile api up                       # the service on :8000
 docker compose run --rm kw -i /data/UDP -m yake       # the batch CLI
-docker compose -f docker-compose.yaml -f docker-compose.gpu.yaml --profile llm run --rm kw-llm
 ```
 
 ## The command line and the service
@@ -260,7 +218,7 @@ differ:
 | Language                     | `-l`: any language YAKE has stop words for                                | `lang`: `cs` only                                                 | the service takes Czech only                                                                                 |
 | KeyBERT and YAKE settings    | `-w`, `--keybert-model`, `--no-mmr`, `--diversity`, `--batch_size`        | `kw_config.txt` in the image                                      | deployment settings, not request fields                                                                      |
 | Limits                       | none                                                                      | `MAX_DOCUMENT_WORDS` (413), `MAX_KEYWORDS` (422), `MAX_UPLOAD_MB` | the service bounds what one request may cost                                                                 |
-| The controlled kind          | `openrouter_client.py`, `ollama_client.py`; `llm_run.py` on a GPU         | `kind=controlled\|both`                                           | the LLM backend is configured per deployment in the service                                                  |
+| The controlled kind          | `openrouter_client.py`, `ollama_client.py`                                | `kind=controlled\|both`                                           | the LLM backend is configured per deployment in the service                                                  |
 | Outputs                      | CSV tables, the records                                                   | JSON, with the record                                             |                                                                                                              |
 | Paradata                     | a file in `--paradata-dir` (program `keyword-extract`)                    | the response's `paradata`, a `CreateAction`                       | the service keeps no files; the same settings in `config` and `parameters` (`keywords.statistical_settings`) |
 

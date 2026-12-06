@@ -6,12 +6,10 @@ the service and the remote/lightweight-local backends (openrouter_client.py,
 ollama_client.py). Came with llm-enrich's engine (atrium-digital-convert 31534d5,
 atrium-keyword-extract#1).
 
-These tests exist to catch exactly the failure mode the module's own docstring warns
-about: the mechanics it duplicates from llm_utils.py (the quality filter, the context-window
-builder, the JSON validation) are kept in sync BY HAND, and a parity drift between the two
-copies would otherwise only surface as a silent behavioural difference between backends in
-production. The prompt is no longer duplicated: the section "the prompt is the template's"
-pins that it is the one llm_run.py sends.
+These tests pin the mechanics every backend shares through this module (the quality filter,
+the context-window builder, the JSON validation): a drift would otherwise only surface as a
+silent behavioural difference between backends in production. The section "the prompt is the
+template's" pins that the prompt sent is the one the committed sheet shows.
 """
 
 import json
@@ -66,7 +64,7 @@ def test_approx_token_count_is_character_based():
     assert approx_token_count("a" * 401) == 100
 
 
-# ── should_process_line — parity target: llm_utils._should_process_line ────
+# ── should_process_line ─────────────────────────────────────────────────────
 
 
 def test_should_process_line_noise_rejection():
@@ -157,7 +155,7 @@ def test_should_process_line_unknown_categ_uses_min_char_count():
     assert should_proc
 
 
-# ── get_context_window — parity target: llm_utils.get_context_window ───────
+# ── get_context_window ──────────────────────────────────────────────────────
 
 
 def test_get_context_window_wraps_target_line():
@@ -195,7 +193,7 @@ def test_get_context_window_skips_noise_neighbours():
     assert "Clean neighbour" in context
 
 
-# ── validate_llm_output — parity target: llm_utils.validate_llm_output ─────
+# ── validate_llm_output ─────────────────────────────────────────────────────
 
 
 class _DummyEnrichment:
@@ -297,7 +295,7 @@ def _line_reply(category):
 
 def test_build_schema_takes_either_case_of_the_first_letter():
     """A reply that began the category with a capital letter ("Artefakt") failed validation
-    and its line was lost. llm_run.build_schema has taken both cases since 2026-10-13."""
+    and its line was lost."""
     Model = build_schema(["artefakt", "Artemísion", "Nerelevantní (meta-text)"])
     assert Model.model_validate(_line_reply("Artefakt")).category_name() == "artefakt"
     assert Model.model_validate(_line_reply("artemísion")).category_name() == "Artemísion"
@@ -514,35 +512,6 @@ def test_validate_llm_output_returns_the_vocabulary_spelling_with_its_ids():
     meta = validate_llm_output(meta_reply, Model, "doc1", 1, 2)
     assert meta["teater_category"] == "Nerelevantní (meta-text)"
     assert meta["extracted_keywords_cs"] == [] and meta["extracted_keywords_en"] == []
-
-
-def test_llm_run_keeps_no_copy_of_the_shared_answer_logic():
-    """The GPU path and the service accept the same spellings and answer the same schema
-    (atrium-keyword-extract#2): llm_run takes both from this module. Read from its source, since
-    importing llm_run needs torch."""
-    import ast
-
-    tree = ast.parse(
-        (Path(__file__).resolve().parent.parent / "llm_run.py").read_text(encoding="utf-8")
-    )
-    aliases = {
-        target.id: node.value.id
-        for node in tree.body
-        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Name)
-        for target in node.targets
-        if isinstance(target, ast.Name)
-    }
-    assert aliases.get("_first_letter_variants") == "first_letter_variants"
-    functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
-    assert "_first_letter_variants" not in functions
-    calls = {
-        node.func.id
-        for name in ("build_schema", "_attach_category_ids")
-        for node in ast.walk(functions[name])
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-    }
-    assert {"_shared_build_schema", "attach_category_ids"} <= calls
-    assert not any(isinstance(node, ast.ClassDef) for node in ast.walk(functions["build_schema"]))
 
 
 @pytest.mark.parametrize(
@@ -1431,10 +1400,10 @@ _TOY = {
 
 
 @pytest.mark.skipif(not _SHIPPED_VOCAB.is_file(), reason="no built vocabulary here")
-def test_the_untruncated_prompt_is_the_one_llm_run_sends_and_the_committed_sheet_shows():
-    """`prompt_template.render_full` is what prompts/prompt_full.txt holds and what
-    llm_run.build_system_prompt sends when the vocabulary fits; this module must send the
-    same bytes, or a reviewer reads one prompt and a deployment sends another."""
+def test_the_untruncated_prompt_is_the_one_the_committed_sheet_shows():
+    """`prompt_template.render_full` is what prompts/prompt_full.txt holds; this module must
+    send the same bytes when the vocabulary fits, or a reviewer reads one prompt and a
+    deployment sends another."""
     import prompt_template
     from vocab_manager import VocabularyManager
 
@@ -1455,36 +1424,32 @@ def test_the_untruncated_prompt_is_the_one_llm_run_sends_and_the_committed_sheet
 
 
 def test_the_prompt_flags_select_the_blocks():
-    strict, _ = lcs.build_system_prompt(
-        _TOY, 10**9, prompt_config={"PROMPT_GEO_GUARDRAIL": "strict"}
-    )
-    relaxed, _ = lcs.build_system_prompt(
-        _TOY,
-        10**9,
-        prompt_config={"PROMPT_GEO_GUARDRAIL": "preference", "PROMPT_EXAMPLES": "false"},
-    )
-    assert "NEVER select a country name" in strict and "EXAMPLES:" in strict
-    assert "NEVER select a country name" not in relaxed and "EXAMPLES:" not in relaxed
-    assert "Select a geographic, ethnic or dynastic term only when" in relaxed
+    full, _ = lcs.build_system_prompt(_TOY, 10**9, prompt_config={})
+    without, _ = lcs.build_system_prompt(_TOY, 10**9, prompt_config={"PROMPT_EXAMPLES": "false"})
+    assert "EXAMPLES:" in full and "EXAMPLES:" not in without
+    for prompt in (full, without):
+        assert "Select a geographic, ethnic or dynastic term only when" in prompt
+        assert "NEVER select a country name" not in prompt
 
 
-def test_the_vocabulary_layout_follows_prompt_vocab_grouping():
-    sub, _ = lcs.build_system_prompt(_TOY, 10**9, prompt_config={})
-    flat, labels = lcs.build_system_prompt(
-        _TOY, 10**9, prompt_config={"PROMPT_VOCAB_GROUPING": "flat"}
-    )
-    assert "--- Feature / objekt ---" in sub and "--- Activity Area / sídlo elity ---" in sub
-    assert "--- " not in flat and "- kostel (church)" in flat
+def test_the_vocabulary_is_laid_out_by_facet_and_sub_group():
+    prompt, labels = lcs.build_system_prompt(_TOY, 10**9, prompt_config={})
+    assert "--- Feature / objekt ---" in prompt and "--- Activity Area / sídlo elity ---" in prompt
     # "Other" is withheld unless taxonomy_config.json says otherwise; meta-text comes first.
     assert labels == [lcs.META_TERM, "kostel", "GPS (navigační systém)", "zámek (sídlo elity)"]
 
 
 def test_the_document_prompt_offers_the_same_vocabulary_in_the_same_layout():
-    prompt, labels = lcs.build_document_system_prompt(
-        _TOY, 10**9, prompt_config={"PROMPT_VOCAB_GROUPING": "facet"}
-    )
-    assert "--- Feature ---" in prompt and "--- Feature / objekt ---" not in prompt
+    import prompt_template
+
+    prompt, labels = lcs.build_document_system_prompt(_TOY, 10**9)
+    assert "--- Feature / objekt ---" in prompt
     assert labels == lcs.build_system_prompt(_TOY, 10**9)[1]
+    # The layouts that moved to the research branch are refused, not ignored.
+    with pytest.raises(prompt_template.TemplateError, match="PROMPT_VOCAB_GROUPING"):
+        lcs.build_document_system_prompt(
+            _TOY, 10**9, prompt_config={"PROMPT_VOCAB_GROUPING": "flat"}
+        )
 
 
 def test_truncation_keeps_the_priority_order_and_meta_text_first():
@@ -1527,22 +1492,19 @@ def test_attach_category_ids_strips_only_a_qualifier_the_build_added():
     assert quiet[0]["enrichment"] == {"teater_category": "zámek"}
 
 
-def test_prompt_contradictions_reads_the_wording_the_config_selects():
+def test_prompt_contradictions_reads_the_wording_in_force():
     class _Manager:
-        def __init__(self):
-            self.seen = []
+        def __init__(self, verdict):
+            self.verdict, self.seen = verdict, []
 
         def geo_guardrail_problems(self, prompt_source):
             self.seen.append(prompt_source)
-            return ["contradiction"] if "NEVER select a country name" in prompt_source else []
+            return self.verdict
 
-    manager = _Manager()
-    assert lcs.prompt_contradictions(manager, {"PROMPT_GEO_GUARDRAIL": "strict"}) == [
-        "contradiction"
-    ]
-    assert lcs.prompt_contradictions(manager, {"PROMPT_GEO_GUARDRAIL": "preference"}) == []
-    assert lcs.prompt_contradictions(manager, {"PROMPT_GEO_GUARDRAIL": "off"}) == []
-    assert manager.seen[-1] == ""
+    agreeing, disagreeing = _Manager([]), _Manager(["contradiction"])
+    assert lcs.prompt_contradictions(agreeing, {}) == []
+    assert lcs.prompt_contradictions(disagreeing, {}) == ["contradiction"]
+    assert "genuinely about it" in agreeing.seen[-1]
 
 
 def test_credentials_in_the_config_never_reach_the_paradata():
@@ -1585,7 +1547,7 @@ def test_the_paradata_config_holds_settings_only(tmp_path):
 def test_the_files_a_run_reads_are_input_entries(tmp_path):
     """Decisions 1(c) and 2: the config file, the vocabulary with its sidecar, the prompt template and
     the composite halves are named by file name and SHA-512; the prompt's fingerprint is its template's
-    entry, so no `prompt.sha512` (and no SHA-256) is left in llm_run's config."""
+    entry."""
     config_file = tmp_path / "llm_config.txt"
     config_file.write_text("MODEL=x\n", encoding="utf-8")
     vocab = tmp_path / "union_nested.json"
@@ -1606,9 +1568,6 @@ def test_the_files_a_run_reads_are_input_entries(tmp_path):
     ]
     off = lcs.run_input_files({**config, "ACCEPT_COMPOSITE_HALVES": "false"}, str(vocab))
     assert "halves.csv" not in [Path(f).name for f in off]
-    source = (Path(__file__).resolve().parent.parent / "llm_run.py").read_text(encoding="utf-8")
-    assert '"sha512": prompt' not in source and "hashlib.sha256" not in source
-    assert "logger.add_input_files(*run_input_files(" in source
 
 
 # ── several terms a line (atrium-keyword-extract#2, 2026-12-04) ────────────────────────────

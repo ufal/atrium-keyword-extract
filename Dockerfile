@@ -138,34 +138,3 @@ ENTRYPOINT ["python", "-m", "service.api"]
 CMD []
 HEALTHCHECK --interval=30s --timeout=5s --start-period=180s --retries=3 \
     CMD ["python", "/app/service/healthcheck.py"]
-
-
-# ---------------------------------------------------------------------------
-# Optional LLM/GPU variant (`llm`): the research GPU path. Not released since v2.0.1-beta
-# (atrium-project#67 R7); docker-compose.gpu.yaml builds it locally.
-# ---------------------------------------------------------------------------
-FROM base AS llm
-
-USER root
-COPY requirements_llm.txt ./
-
-# requirements_llm.txt carries no torch pin (vllm pins torch exactly; see the file's header). The
-# sed stays as a guard: a `torch==` line added back by hand would make the install unsatisfiable.
-# pytorch.org's CDN can stall a download mid-wheel: on 2026-11-03 keyword-extract's `llm` build failed on
-# "Read timed out" at 25.7 of 196.2 MB of the CPU torch wheel. Up to three attempts, 20 s apart; the base
-# stage's PIP_DEFAULT_TIMEOUT=60 also lets a stall last 60 s instead of pip's 15.
-RUN sed -i '/^torch==/d' requirements_llm.txt \
-    && for attempt in 1 2 3; do \
-        pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements_llm.txt && break; \
-        [ "$attempt" = 3 ] && exit 1; \
-        echo "pip install failed (attempt $attempt of 3); retrying in 20 s"; sleep 20; \
-    done
-
-# Same arbitrary-UID ownership as `base` (atrium:0, g=u), re-applied to what this stage adds.
-RUN chown -R atrium:0 /app /home/atrium \
-    && chmod -R g=u /app /home/atrium
-USER atrium
-
-# The same entry point as `base`, given this stage's program; the default config stays relative to /app.
-ENTRYPOINT ["python", "/app/container_entrypoint.py", "/app/llm_run.py"]
-CMD ["llm_config.txt"]

@@ -20,7 +20,7 @@
   ],
   "file": "<OUTPUT_DIR>/<doc_id>_enriched.json",
   "shape": "array of records",
-  "written_by": "llm_run.py, openrouter_client.py, ollama_client.py",
+  "written_by": "openrouter_client.py, ollama_client.py",
   "sidecar_on_abort": {
     "file": "<OUTPUT_DIR>/<doc_id>_enriched.abort.json",
     "fields": {
