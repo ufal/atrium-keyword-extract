@@ -1,5 +1,6 @@
 # Strategy — [atrium-project#84](https://github.com/ufal/atrium-project/issues/84) (doc-schema-v2): atrium-keyword-extract's part
 
+> _**Refreshed 2026-12-06 (evening)**: `llm_run.py` and `dm_run.py`, named below, are on the `research` branch since #21; the record contract is unchanged._
 > _**Refreshed 2026-11-30** (Status — 11-30: a failed extraction fails the call and the run; the paradata file names)._
 >
 > _**Refreshed 2026-11-29**: Status — 11-29 (the command line aligned with the service once more, #11; the skill branch, #12; in review)._
