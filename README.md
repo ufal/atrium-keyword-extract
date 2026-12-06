@@ -118,6 +118,26 @@ ATRIUM](https://marketplace.sshopencloud.eu/tool-or-service/j9fqxo).
 - **YAKE is AGPL-3.0.** A run that uses it lists YAKE among its components, with YAKE's own licence
   ([licences](docs/reference/licences.md)).
 
+## On the `research` branch
+
+What left this tool's releases in 2.1.0-beta is on the
+[`research` branch](https://github.com/ufal/atrium-keyword-extract/tree/research), which has no CI, images or releases
+([CONTRIBUTING](CONTRIBUTING.md#the-research-branch) says how it is kept in step):
+
+- **The GPU run on local weights:** [`llm_run.py`](https://github.com/ufal/atrium-keyword-extract/blob/research/llm_run.py), [`llm_utils.py`](https://github.com/ufal/atrium-keyword-extract/blob/research/llm_utils.py),
+  `requirements_llm.txt`, the Dockerfile's `llm` target with `llm-image.yml` and `gpu-inference.yml`, compose `kw-llm`,
+  and the 22 model runs in `data_samples/KW_PER_DOC_LLM_*`.
+- **The comparison of vocabularies of #2:** [`score_categories.py`](https://github.com/ufal/atrium-keyword-extract/blob/research/score_categories.py), `llm_run.py --vocab`,
+  `vocab_review.py --dedup` and `dedup_candidates.csv`.
+- **The vocabulary review:** [`vocab_review.py`](https://github.com/ufal/atrium-keyword-extract/blob/research/vocab_review.py), [`corpus_review.py`](https://github.com/ufal/atrium-keyword-extract/blob/research/corpus_review.py), the
+  review and corpus sheets and the two decision packages in [`data_samples/vocab/`](https://github.com/ufal/atrium-keyword-extract/tree/research/data_samples/vocab), and §2–3 of
+  its [runbook](https://github.com/ufal/atrium-keyword-extract/blob/research/data_samples/vocab/RUNBOOK.md).
+- **The prompt alternatives:** the `strict` and `off` guardrail wordings, the `facet` and `flat` layouts,
+  [`prompts/prompt_guardrail_diff.txt`](https://github.com/ufal/atrium-keyword-extract/blob/research/prompts/prompt_guardrail_diff.txt).
+- **The decision models** (#3, parked with atrium-project#83): [`dm_run.py`](https://github.com/ufal/atrium-keyword-extract/blob/research/dm_run.py), `decision_client.py`,
+  [`decisions/`](https://github.com/ufal/atrium-keyword-extract/tree/research/decisions), [`docs/reference/parked.md`](https://github.com/ufal/atrium-keyword-extract/blob/research/docs/reference/parked.md).
+- **KER's IDF tables,** [`ker_data/`](https://github.com/ufal/atrium-keyword-extract/tree/research/ker_data), which no shipped code reads.
+
 ## Documentation
 
 | For                                    | To                                                | Read                                                                                  |
