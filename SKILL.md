@@ -90,8 +90,8 @@ python3 scripts/atrium_keywords.py --info
 ### 3. Interpret the output
 
 - **Table and CSV**: FILE, KIND, WHERE (`document`, `page N`, or `page N line M`), TERM, SCORE, DETAIL. For a
-  statistical keyword, DETAIL is its method and rank. For a controlled line, TERM is the vocabulary term and
-  DETAIL its Czech / English keywords. The table cuts DETAIL to 60 characters; CSV and JSON keep it whole.
+  statistical keyword, DETAIL is its method and rank. For a controlled line, TERM is its vocabulary terms, the most
+  relevant first (`teater_category`, then `additional_categories`), and DETAIL its Czech / English keywords. The table cuts DETAIL to 60 characters; CSV and JSON keep it whole.
 - **JSON** (`--format json`): the server's whole answer per document, keyed by `doc_id`: `keywords`, `pages`,
   `kinds`, `enrichment`, `controlled` (backend, model, outcome, counts), `document_json`, `paradata` and
   `limits_applied`.

@@ -21,9 +21,10 @@ coding agents** (Claude Code, Codex, Gemini/Antigravity). The design follows a s
 - **Skill contract** 📜 - [`SKILL.md`](SKILL.md) tells the agent when and how to use it: the two kinds,
   method choice, what each kind needs, refusals and what to do about each.
 
-For the batch keyword CLI, the vocabulary build, the research GPU path and the full project documentation, see the
-[`test`](https://github.com/ufal/atrium-keyword-extract/tree/test) branch; this branch carries only what the
-skill needs.
+For the batch keyword CLI, the vocabulary build and the full project documentation, see the
+[`test`](https://github.com/ufal/atrium-keyword-extract/tree/test) branch; the research GPU path, the vocabulary review
+and the decision models are on the [`research`](https://github.com/ufal/atrium-keyword-extract/tree/research) branch.
+This branch carries only what the skill needs.
 
 ### Table of contents 📑
 

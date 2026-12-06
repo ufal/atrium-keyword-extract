@@ -1,20 +1,17 @@
 """
 ollama_client.py — Local Ollama backend (BACKEND=ollama).
 
-The lightweight local alternative to the heavy transformers/vLLM path: talks
-to a locally-running ``ollama serve`` over HTTP instead of loading weights
-into this process. Reuses the same quality filter, context-window builder,
-archaeological schema, and validate_llm_output() as the transformers/vLLM
-engine (via llm_client_shared.py — see that module's docstring for why this
-is a duplicate front-end rather than an import of llm_utils.py/llm_run.py).
+Talks to a locally-running ``ollama serve`` over HTTP instead of loading weights
+into this process. The quality filter, context-window builder, archaeological
+schema and validate_llm_output() are llm_client_shared.py's, shared with
+openrouter_client.py and the service's controlled kind.
 
 Structured output uses Ollama's native ``format`` parameter (a JSON Schema
 object, supported since Ollama >= 0.5) — no external constrained-decoding
-library needed, unlike the transformers backend's lmformatenforcer.
+library needed.
 
-The prompt is the GPU path's: prompts/system_prompt.txt under the PROMPT_* flags of
-the config file (llm_config.txt), with the vocabulary laid out per PROMPT_VOCAB_GROUPING,
-and every result carries teater_category_ids (EMIT_CATEGORY_IDS) with a bracketed
+The prompt is prompts/system_prompt.txt under the PROMPT_* flags of the config file
+(llm_config.txt), with the vocabulary under it, and every result carries teater_category_ids (EMIT_CATEGORY_IDS) with a bracketed
 homonym's qualifier stripped back off. A run refuses to start when the configured
 guardrail wording contradicts the vocabulary (llm_client_shared.prompt_contradictions).
 
@@ -283,7 +280,7 @@ def main(argv: Optional[List[str]] = None) -> None:
     min_char_count = int(config.get("MIN_CHAR_COUNT", "3"))
     min_char_non_text = int(config.get("MIN_CHAR_NON_TEXT", "8"))
     min_alpha_ratio_non_text = float(config.get("MIN_ALPHA_RATIO_NON_TEXT", "0.40"))
-    # M7 (issue #6): the id passthrough stays behind a switch, as in llm_run.py.
+    # M7 (issue #6): the id passthrough stays behind a switch.
     emit_category_ids = config.get("EMIT_CATEGORY_IDS", "true").lower() == "true"
 
     print(
@@ -358,8 +355,11 @@ def main(argv: Optional[List[str]] = None) -> None:
             prompt_config=config,
         )
         halves = composite_halves_from_config(config)
-        LineModel = build_schema(line_terms, halves)
-        DocModel = build_document_schema(doc_terms, halves)
+        # Several terms a line, the most relevant first (TERMS_PER_LINE, #2): the schema asks for
+        # what the prompt asks for, so no further term is dropped on the way.
+        terms_per_line = prompt_template.resolve_terms_per_line(config)
+        LineModel = build_schema(line_terms, halves, terms_per_line)
+        DocModel = build_document_schema(doc_terms, halves, terms_per_line)
         line_maps = category_maps(vocab_data, line_terms, excluded_themes)
         doc_maps = category_maps(vocab_data, doc_terms, excluded_themes)
 
@@ -459,8 +459,8 @@ def main(argv: Optional[List[str]] = None) -> None:
             # baseline named `CTX000000001.teitok.document.json`, which no upstream tool
             # ever writes, so DocumentRecord.open() fell back to rule 3 and DISCARDED every
             # upstream block (pages/lines/entities/translations) — emitting an orphan record
-            # under a doc_id nothing else in the pipeline uses. llm_run.py has always
-            # derived it correctly; this loop and openrouter_client.py's were the two that did not.
+            # under a doc_id nothing else in the pipeline uses. This loop and openrouter_client.py's
+            # were the two that did not derive it.
             doc_id = canonical_doc_id(f)
             out_file = output_dir / f"{doc_id}_enriched.json"
             if out_file.exists():

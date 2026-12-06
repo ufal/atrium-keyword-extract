@@ -238,8 +238,8 @@ def _check_geo_guardrail(manager: VocabularyManager) -> None:
         raise SystemExit(
             "[guardrail] the vocabulary and the prompt disagree:\n  - "
             + "\n  - ".join(problems)
-            + "\nSee data_samples/vocab/6.O3O4.decision-package.md; flip both halves or "
-            "neither."
+            + "\nSee taxonomy_config.json's geo_guardrail and prompts/system_prompt.txt; flip "
+            "both halves or neither."
         )
 
 

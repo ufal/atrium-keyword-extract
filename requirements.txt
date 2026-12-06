@@ -1,6 +1,5 @@
 # Runtime requirements of the batch CLI (keywords.py) and of the service's statistical methods.
-# The service's own packages are in service/requirements.txt; the research LLM target's in
-# requirements_llm.txt.
+# The service's own packages are in service/requirements.txt.
 tqdm
 requests
 # YAKE is AGPL-3.0 (para_config.txt); KeyBERT is MIT and pulls in sentence-transformers (Apache-2.0).

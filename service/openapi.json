@@ -3,7 +3,7 @@
   "info": {
     "title": "ATRIUM keyword-extract API",
     "description": "The record after nlp-enrich, or a text → its statistical keywords (per document and page, with the method, score and rank of every keyword) and its controlled keywords (the AMČR/TEATER vocabulary term of each line, chosen by an LLM).",
-    "version": "2.0.1-beta",
+    "version": "2.0.2-beta",
     "x-atrium-service": "atrium-keyword-extract",
     "x-atrium-service-previous": "atrium-nlp-enrich"
   },
@@ -883,7 +883,7 @@
                     },
                     "teater_category": {
                       "type": "string",
-                      "description": "Single most relevant TEATER/AMCR vocabulary category: the source label as the vocabulary spells it (e.g. `kostel`), not an ATRIUM theme."
+                      "description": "The most relevant TEATER/AMCR vocabulary term of the line: the source label as the vocabulary spells it (e.g. `kostel`), not an ATRIUM theme. Further terms the line supports are in `additional_categories` (keyword-extract#2)."
                     },
                     "teater_category_ids": {
                       "type": "array",
@@ -907,10 +907,47 @@
                         }
                       }
                     },
+                    "additional_categories": {
+                      "type": "array",
+                      "maxItems": 4,
+                      "uniqueItems": true,
+                      "description": "Further vocabulary terms the line supports, after `teater_category`, the more relevant first: source labels, as `teater_category`. Empty when no other term applies and on a meta-text line; never `teater_category` again. Written by keyword-extract (`TERMS_PER_LINE`, 3 by default, at most 5 terms in all; keyword-extract#2).",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "additional_category_ids": {
+                      "type": "array",
+                      "maxItems": 4,
+                      "description": "The records behind each of `additional_categories`, in the same order: one list per term, shaped as `teater_category_ids`.",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "required": [
+                            "source",
+                            "id"
+                          ],
+                          "additionalProperties": true,
+                          "properties": {
+                            "source": {
+                              "type": "string",
+                              "description": "`amcr` or `teater`."
+                            },
+                            "id": {
+                              "type": "string",
+                              "description": "The record's id in its source (`HES-…` for AMCR)."
+                            }
+                          }
+                        }
+                      }
+                    },
                     "confidence_score": {
                       "type": "number",
                       "minimum": 0,
-                      "maximum": 1
+                      "maximum": 1,
+                      "description": "The model's confidence in `teater_category`; the further terms carry none of their own."
                     },
                     "citation": {
                       "type": "string",
@@ -1255,12 +1292,12 @@
           "geo_guardrail": {
             "type": "string",
             "title": "Geo Guardrail",
-            "description": "`PROMPT_GEO_GUARDRAIL`: `strict`, `preference` or `off`."
+            "description": "The geographic guardrail's wording: `preference` (a geographic, ethnic or dynastic term only when the line is about it)."
           },
           "vocabulary_grouping": {
             "type": "string",
             "title": "Vocabulary Grouping",
-            "description": "`PROMPT_VOCAB_GROUPING`: `facet_sub`, `facet` or `flat`."
+            "description": "The vocabulary's layout in the prompt: `facet_sub` (facet and sub-group headers)."
           },
           "blocks": {
             "items": {
@@ -1275,6 +1312,12 @@
             "title": "Composite Halves",
             "description": "Halves of composite labels (`jímka` of `jáma odpadní/jímka`) the category may take; each is recorded as its label (`ACCEPT_COMPOSITE_HALVES`, `COMPOSITE_HALVES_PATH`).",
             "default": 0
+          },
+          "terms_per_line": {
+            "type": "integer",
+            "title": "Terms Per Line",
+            "description": "`TERMS_PER_LINE`: how many vocabulary terms a line gets at most, the most relevant in `teater_category` and the others in `additional_categories` (1 to 5).",
+            "default": 3
           }
         },
         "additionalProperties": true,
@@ -1619,7 +1662,7 @@
           "teater_category": {
             "type": "string",
             "title": "Teater Category",
-            "description": "The vocabulary term the model chose for the line, by its label, or `Nerelevantní (meta-text)` for a line that is not archaeology (its keyword lists are then empty)."
+            "description": "The most relevant vocabulary term the model chose for the line, by its label, or `Nerelevantní (meta-text)` for a line that is not archaeology (its keyword lists are then empty)."
           },
           "teater_category_ids": {
             "anyOf": [
@@ -1635,6 +1678,39 @@
             ],
             "title": "Teater Category Ids",
             "description": "Every AMČR/TEATER record the label stands for: its own, and those of the same label the vocabulary build merged into it. Empty for the meta-text label; absent when `EMIT_CATEGORY_IDS` is off."
+          },
+          "additional_categories": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Additional Categories",
+            "description": "The further vocabulary terms the line supports, after `teater_category`, the more relevant first, at most `TERMS_PER_LINE` - 1 (3 terms a line by default, at most 5); empty when no other term applies and on a meta-text line. Absent when `TERMS_PER_LINE` is 1."
+          },
+          "additional_category_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "items": {
+                    "$ref": "#/components/schemas/CategoryId"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Additional Category Ids",
+            "description": "The records behind each of `additional_categories`, in the same order; absent when `EMIT_CATEGORY_IDS` is off."
           },
           "confidence_score": {
             "type": "number",
@@ -1663,7 +1739,7 @@
           "confidence_score"
         ],
         "title": "EnrichmentItem",
-        "description": "The controlled keywords of one line: the vocabulary term that describes it, and what it says."
+        "description": "The controlled keywords of one line: the vocabulary terms that describe it, the most relevant\nfirst, and what it says."
       },
       "ErrorBody": {
         "properties": {
@@ -2599,6 +2675,6 @@
   },
   "x-atrium-record-schema": {
     "schema_version": "2.0",
-    "sha256": "8affc88a1d968c6dd7ad3215ce4ce79a1d0c4a7a97c8bbb2f41b319e2b7ba673"
+    "sha256": "eb9fc2cce33852ea4cc7fe1736d765b631356b7fa42a887e2a25ed2a8fc60ce9"
   }
 }

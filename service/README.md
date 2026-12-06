@@ -6,10 +6,10 @@ This service is the keyword step of the AMČR pipeline, after nlp-enrich. The do
 run's **paradata** (a Process Run Crate `CreateAction`). The service version is read from `para_config.txt`
 (`[tool] version`).
 
-| Kind                          | What it is                                                                                                                                                                                       | Needs                                                                                |
-|-------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------|
-| `statistical` *(the default)* | the keywords of the document and of each page, every one with its method, score and rank: KeyBERT (the default), YAKE, or the legacy KER method — the methods of this repository's `keywords.py` | nothing                                                                              |
-| `controlled`                  | per line, the AMČR/TEATER vocabulary term that describes it and the keywords found in it, chosen by a language model, with entity links to AMČR and AAT                                          | an LLM backend (`LLM_BACKEND`); without one, `kind=controlled` and `kind=both` → 501 |
+| Kind                          | What it is                                                                                                                                                                                               | Needs                                                                                |
+|-------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------|
+| `statistical` *(the default)* | the keywords of the document and of each page, every one with its method, score and rank: KeyBERT (the default), YAKE, or the legacy KER method — the methods of this repository's `keywords.py`         | nothing                                                                              |
+| `controlled`                  | per line, up to three AMČR/TEATER vocabulary terms that describe it (at most five), the most relevant first, and the keywords found in it, chosen by a language model, with entity links to AMČR and AAT | an LLM backend (`LLM_BACKEND`); without one, `kind=controlled` and `kind=both` → 501 |
 
 The response's `document_json` is the record sent, with keyword-extract's blocks written and every other block as it
 came. The `keywords` block is written when the statistical kind ran: the same document and page lists as the
@@ -119,32 +119,36 @@ keyword carries `method` and `rank`.
 
 Each line the quality filter keeps (not `Trash` or `Empty`, and long enough to read) is sent
 to the model on its own. It is marked inside its neighbours on the same page, with the document's first lines and the
-current heading as context. The model answers in a JSON schema whose `teater_category` is an enum of the
-vocabulary's terms, so it cannot invent one. It can, however, land on an unrelated term (see
+current heading as context. The model answers in a JSON schema whose terms are an enum of the
+vocabulary's terms, so it cannot invent one. A line gets up to `TERMS_PER_LINE` terms (`llm_config.txt`: 3, at most
+5), the most relevant first; `/info` `controlled.prompt.terms_per_line` says how many. It can, however, land on an unrelated term (see
 [Known limits](#known-limits)):
 
-| Field                   | What it is                                                                                                                                                                                                                               |
-|-------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `teater_category`       | the vocabulary term that describes the line, or `Nerelevantní (meta-text)` for a line that is not archaeology. A homonym the vocabulary build qualified (`zámek (sídlo elity)`) comes back bare (`zámek`); its ids tell the senses apart |
-| `teater_category_ids`   | every AMČR/TEATER record the term stands for (`{source, id}`): its own and those of the same label the build merged into it. `EMIT_CATEGORY_IDS=false` in `llm_config.txt` leaves it out                                                 |
-| `extracted_keywords_cs` | the archaeological terms found in the line, in Czech; empty for meta-text                                                                                                                                                                |
-| `extracted_keywords_en` | their English translations, in the same order                                                                                                                                                                                            |
-| `confidence_score`      | the model's confidence in `teater_category`, 0–1                                                                                                                                                                                         |
+| Field                     | What it is                                                                                                                                                                                                                                                                                                |
+|---------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `teater_category`         | the most relevant vocabulary term of the line, or `Nerelevantní (meta-text)` for a line that is not archaeology. A homonym the vocabulary build qualified (`zámek (sídlo elity)`) comes back bare (`zámek`); its ids tell the senses apart                                                                |
+| `teater_category_ids`     | every AMČR/TEATER record the term stands for (`{source, id}`): its own and those of the same label the build merged into it. `EMIT_CATEGORY_IDS=false` in `llm_config.txt` leaves it out                                                                                                                  |
+| `additional_categories`   | the further terms the line supports, the more relevant first, at most `TERMS_PER_LINE` − 1; empty when no other term applies and on a meta-text line. Never `teater_category` again, the meta-text label, or a twin of a term already given (another spelling, word order, or a broader or narrower form) |
+| `additional_category_ids` | the records behind each of them, one list per term in the same order, as `teater_category_ids`; absent with `EMIT_CATEGORY_IDS=false`                                                                                                                                                                     |
+| `extracted_keywords_cs`   | the archaeological terms found in the line, in Czech; empty for meta-text                                                                                                                                                                                                                                 |
+| `extracted_keywords_en`   | their English translations, in the same order                                                                                                                                                                                                                                                             |
+| `confidence_score`        | the model's confidence in `teater_category`, 0–1                                                                                                                                                                                                                                                          |
 
-The prompt is the research GPU path's (`llm_run.py`): `prompts/system_prompt.txt` with the blocks the
-`PROMPT_*` flags of `llm_config.txt` select, then the vocabulary in the `PROMPT_VOCAB_GROUPING` layout,
-then the examples. `python3 prompt_template.py --preview` prints it, and `prompts/RUNBOOK.md` explains
+The prompt is the batch clients' too: `prompts/system_prompt.txt` with the blocks the `PROMPT_*` flags
+of `llm_config.txt` select, then the vocabulary under facet and sub-group headers, then the examples. `python3 prompt_template.py --preview` prints it, and `prompts/RUNBOOK.md` explains
 every block and flag. The vocabulary is `data_samples/vocab/union_nested.json` (4711 terms, built by
-`vocab_build.py`; [data_samples/vocab/RUNBOOK.md](https://github.com/ufal/atrium-keyword-extract/blob/test/data_samples/vocab/RUNBOOK.md)). A service whose configured guardrail wording
-contradicts the vocabulary (`PROMPT_GEO_GUARDRAIL` against `taxonomy_config.json`'s `geo_guardrail`)
-does not start the controlled kind, and `/info` `controlled.detail` says why.
+`vocab_build.py`; [data_samples/vocab/RUNBOOK.md](https://github.com/ufal/atrium-keyword-extract/blob/test/data_samples/vocab/RUNBOOK.md)). A service whose template's guardrail wording
+contradicts the vocabulary (against `taxonomy_config.json`'s `geo_guardrail`), or whose config asks
+for a guardrail wording or a layout the template no longer has (`PROMPT_GEO_GUARDRAIL`,
+`PROMPT_VOCAB_GROUPING`; their alternatives are on the `research` branch), does not start the
+controlled kind, and `/info` `controlled.detail` says why.
 
 A category given as one half of a composite term (`jímka` of `jáma odpadní/jímka`) is recorded as that term
 when `data_samples/vocab/composite_halves.csv` accepts the half (`ACCEPT_COMPOSITE_HALVES`,
-`COMPOSITE_HALVES_PATH` in `llm_config.txt`; the sheet is `vocab_review.py --composite-halves`, reviewed per
-row). With the switch on and no sheet at the path, the controlled kind does not start, and
+`COMPOSITE_HALVES_PATH` in `llm_config.txt`; the sheet comes from `vocab_review.py --composite-halves` on
+the `research` branch, reviewed per row). With the switch on and no sheet at the path, the controlled kind does not start, and
 `/info` `controlled.detail` names the fix. `/info` `controlled.prompt` reports `blocks`, the prompt blocks in
-force, and `composite_halves`, how many halves are accepted.
+force, `composite_halves`, how many halves are accepted, and `terms_per_line`.
 
 The entity links: `entities[]` rows of the record (nlp-enrich's) whose lemma or surface is a vocabulary
 term get a `pid` with the term's AMČR URI and its AAT exact match (`vocab_manager.resolve_pid`). A vocabulary
@@ -217,17 +221,17 @@ Every error has one JSON body, the same in every ATRIUM service (`ErrorBody` in 
 refusal adds `limit` (`{key, env, value, observed, unit}`, and `effect` when content was cut); a request validation error adds FastAPI's list
 of problems as `errors`.
 
-| Code | `reason`         | Meaning                                                                                                                                                                                                        | What to do                                                                                                                                  |
-|------|------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------|
-| 413  | `limit_exceeded` | over `MAX_UPLOAD_MB` or `MAX_DOCUMENT_WORDS`                                                                                                                                                                   | split the input, or raise the setting `limit.env` names                                                                                     |
-| 422  | `invalid_record` | the `document_json` sent cannot be opened (not UTF-8 JSON, not an object, a newer `schema_version` major), or its `entities` is not a list of objects (the controlled kind adds `pid` to them)                 | send the record the previous stage wrote; update this service if the record is newer                                                        |
-| 422  | `limit_exceeded` | `num_keywords` over `MAX_KEYWORDS`; a reply cut at `LLM_MAX_NEW_TOKENS`; a document given up after `LLM_MAX_CONSECUTIVE_ERRORS` failed lines in a row once some lines were answered (`limit.effect` `stopped`) | ask for fewer keywords, or raise the setting `limit.key` names                                                                              |
-| 422  | `null`           | a record or text with nothing to read, the legacy method without lemmas, a value outside the spec's enums or bounds                                                                                            | fix the field `errors` or `detail` names; the legacy method needs lemmas                                                                    |
-| 429  | `busy`           | every extraction slot taken; retry after `Retry-After` seconds                                                                                                                                                 | retry after `Retry-After`; add replicas if it persists                                                                                      |
-| 500  | `null`           | a method's package or the KeyBERT model could not be loaded, the method failed mid-extraction (nothing is returned or written), or the record this service built is invalid; the detail names the cause        | install the package `detail` names, or fill `HF_HOME` ([Models and caches](#models-and-caches)); report repeated failures, invalid records  |
-| 500  | `null`           | the vocabulary could not be consulted for `entities[].pid` (a flat file beside it cannot be read); nothing is returned or written                                                                              | fix or rebuild the vocabulary files the detail names (`vocab_build.py`)                                                                     |
-| 501  | `null`           | `kind=controlled` or `kind=both` in a deployment without a working LLM backend — the detail says what is missing (`/info` `controlled.detail`); nothing is returned or written                                 | configure the LLM backend `/info` `controlled.detail` names, or ask for `kind=statistical`                                                  |
-| 502  | `null`           | the controlled kind ran (alone or with `kind=both`) and a call to the LLM backend failed — the detail carries the first failure; no partial result comes back                                                  | check the LLM backend (key, model, server); retry later                                                                                     |
+| Code | `reason`         | Meaning                                                                                                                                                                                                        | What to do                                                                                                                                 |
+|------|------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------|
+| 413  | `limit_exceeded` | over `MAX_UPLOAD_MB` or `MAX_DOCUMENT_WORDS`                                                                                                                                                                   | split the input, or raise the setting `limit.env` names                                                                                    |
+| 422  | `invalid_record` | the `document_json` sent cannot be opened (not UTF-8 JSON, not an object, a newer `schema_version` major), or its `entities` is not a list of objects (the controlled kind adds `pid` to them)                 | send the record the previous stage wrote; update this service if the record is newer                                                       |
+| 422  | `limit_exceeded` | `num_keywords` over `MAX_KEYWORDS`; a reply cut at `LLM_MAX_NEW_TOKENS`; a document given up after `LLM_MAX_CONSECUTIVE_ERRORS` failed lines in a row once some lines were answered (`limit.effect` `stopped`) | ask for fewer keywords, or raise the setting `limit.key` names                                                                             |
+| 422  | `null`           | a record or text with nothing to read, an upload that is not UTF-8, the legacy method without lemmas, a value outside the spec's enums or bounds                                                               | fix the field `errors` or `detail` names; the legacy method needs lemmas                                                                   |
+| 429  | `busy`           | every extraction slot taken; retry after `Retry-After` seconds                                                                                                                                                 | retry after `Retry-After`; add replicas if it persists                                                                                     |
+| 500  | `null`           | a method's package or the KeyBERT model could not be loaded, the method failed mid-extraction (nothing is returned or written), or the record this service built is invalid; the detail names the cause        | install the package `detail` names, or fill `HF_HOME` ([Models and caches](#models-and-caches)); report repeated failures, invalid records |
+| 500  | `null`           | the vocabulary could not be consulted for `entities[].pid` (a flat file beside it cannot be read); nothing is returned or written                                                                              | fix or rebuild the vocabulary files the detail names (`vocab_build.py`)                                                                    |
+| 501  | `null`           | `kind=controlled` or `kind=both` in a deployment without a working LLM backend — the detail says what is missing (`/info` `controlled.detail`); nothing is returned or written                                 | configure the LLM backend `/info` `controlled.detail` names, or ask for `kind=statistical`                                                 |
+| 502  | `null`           | the controlled kind ran (alone or with `kind=both`) and a call to the LLM backend failed — the detail carries the first failure; no partial result comes back                                                  | check the LLM backend (key, model, server); retry later                                                                                    |
 
 ## Limits
 
@@ -275,13 +279,14 @@ result:
 - **Forced labels.** The enum keeps `teater_category` inside the vocabulary, not on topic. A model that
   starts a word that is no term is finished as a term sharing its start: `zvonice` (a bell tower) for
   Bell Beaker vessels, `Pentelikon` (a mountain) for *peníz* (a coin). The prompt rules and the accepted composite
-  halves reduce it. In the third round of research runs ([data_samples/KW_PER_DOC_LLM_R3_*](https://github.com/ufal/atrium-keyword-extract/tree/test/data_samples)), Qwen3.8-27B had none
-  left, while the Qwen3.6 models still gave `zvonice` and `prahory`. `score_categories.py` counts it in a run. With OpenRouter and Ollama the reply is checked
+  halves reduce it. In the third round of research runs (the `KW_PER_DOC_LLM_R3_*` folders on the
+  [`research` branch](https://github.com/ufal/atrium-keyword-extract/tree/research/data_samples)), Qwen3.8-27B had none
+  left, while the Qwen3.6 models still gave `zvonice` and `prahory`. With OpenRouter and Ollama the reply is checked
   after it arrives, so only a provider that decodes under the schema can be forced.
 - **`confidence_score` is not calibrated.** Most lines get one of two values (0.95, 0.85): do not rank or
   filter on it.
 - **Research output.** No category has been checked against a reviewed answer yet
-  ([data_samples/vocab/gold_workbook.csv](https://github.com/ufal/atrium-keyword-extract/blob/test/data_samples/vocab/gold_workbook.csv) has no `gold_category`). Treat the categories as suggestions
+  (the gold workbook on the `research` branch has no `gold_category`). Treat the categories as suggestions
   ([atrium-keyword-extract#2](https://github.com/ufal/atrium-keyword-extract/issues/2)).
 - **The KeyBERT model is fetched at startup** into `HF_HOME`, not shipped in the image: see
   [Configuration](#configuration-environment). Until it is loaded the service answers nothing, so a slow first

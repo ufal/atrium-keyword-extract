@@ -4,7 +4,7 @@
 
 [tool]
 program = keyword-extract
-version = v2.0.1-beta
+version = v2.0.2-beta
 repository_fallback = https://github.com/ufal/atrium-keyword-extract
 
 [components]
@@ -31,9 +31,8 @@ repository_fallback = https://github.com/ufal/atrium-keyword-extract
 #     that date says so. Conditional, because only the vocabulary build and the controlled
 #     kind touch them. Names and licences match atrium-translator's para_config.txt.
 #   * The controlled kind's language model has no row: the service and the batch clients
-#     call it in an inference service (LLM_BACKEND: OpenRouter or Ollama) and llm_run.py
-#     loads MODEL_KEY's weights, so its terms are the terms of whichever model a deployment
-#     picks. Every run records the model id in its paradata `config`; a per-model licence
+#     call it in an inference service (LLM_BACKEND: OpenRouter or Ollama), so its terms are
+#     the terms of whichever model a deployment picks. Every run records the model id in its paradata `config`; a per-model licence
 #     lookup is still open (it was a TODO in llm-enrich's para_config.txt too).
 ker                   = MIT        ; conditional ; legacy KER lemma-frequency keyword extraction (stdlib only)
 yake                  = AGPL-3.0   ; conditional ; YAKE statistical keyword extraction (LIAAD/yake)
@@ -42,9 +41,3 @@ sentence_transformers = Apache-2.0 ; conditional ; sentence-transformers backbon
 keybert_model         = Apache-2.0 ; conditional ; paraphrase-multilingual-MiniLM-L12-v2 embedding model weights (Hugging Face Hub)
 amcr_vocab            = CC0        ; conditional ; AMCR heslar controlled vocabulary (vocab_sources.harvest_amcr)
 teater_data           = CC0        ; conditional ; TEATER thesaurus data (vocab_sources.harvest_teater)
-# Parked during the AMČR pilot (#3, atrium-project#83; docs/reference/parked.md): the decision models
-# of the offline dm_run.py, served at POST /v1/systemone and called through decision_client.py (vendored
-# from page-classification): Clef, Clef-Flash (Cloudflare) and Strands Decider 2B, all Apache-2.0. The
-# row stays so that a parked run still lists them with their terms; the service and the batch CLIs never
-# load them.
-decision_model        = Apache-2.0 ; conditional ; decision models (Clef, Clef-Flash, Strands Decider 2B) for the #3 experiments
