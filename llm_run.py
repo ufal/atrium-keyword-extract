@@ -17,7 +17,6 @@ try:
 except ImportError:
     pass
 import datetime  # noqa: E402
-import enum  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
 import time  # noqa: E402
@@ -25,19 +24,20 @@ from pathlib import Path  # noqa: E402
 from typing import Any, Dict, List, Optional, Set, Tuple  # noqa: E402
 
 import torch  # noqa: E402
-from pydantic import BaseModel, Field  # noqa: E402
 from tqdm import tqdm  # noqa: E402
 
 import llm_utils  # noqa: E402  (side-effect: env-var guard + compat patches)
 import prompt_template  # noqa: E402
 from atrium_paradata import ParadataLogger  # noqa: E402
 from llm_client_shared import (  # noqa: E402
-    composite_half_variants,
+    attach_category_ids,
     composite_halves_from_config,
+    first_letter_variants,
     offered_composite_halves,
     paradata_config,
     run_input_files,
 )
+from llm_client_shared import build_schema as _shared_build_schema  # noqa: E402
 from llm_utils import (  # noqa: E402
     CONTEXT_RESERVED,
     _check_backend_deps,
@@ -59,115 +59,22 @@ from vocab_manager import (  # noqa: E402
     vocabulary_provenance,
 )
 
-
-def _first_letter_variants(term_names: List[str]) -> Dict[str, str]:
-    """Each label spelt with the other case of its first letter, mapped to the label.
-
-    A variant that is itself a label, or that two labels would share, is left out.
-    """
-    labels = set(term_names)
-    found: Dict[str, List[str]] = {}
-    for name in dict.fromkeys(term_names):
-        first = name[:1].swapcase()
-        variant = first + name[1:]
-        if len(first) == 1 and variant != name and variant not in labels:
-            found.setdefault(variant, []).append(name)
-    return {variant: names[0] for variant, names in found.items() if len(names) == 1}
+#: Each label spelt with the other case of its first letter (llm_client_shared).
+_first_letter_variants = first_letter_variants
 
 
 def build_schema(
     term_names: List[str], halves: Optional[Dict[str, str]] = None, terms_per_line: int = 1
 ) -> type:
-    """The answer schema the model decodes under: one vocabulary term per line, or with
-    ``terms_per_line`` above 1 (``TERMS_PER_LINE``, atrium-keyword-extract#2, 2026-11-13) the most
-    important one as ``teater_category`` and up to ``terms_per_line - 1`` more, the more important
-    first, as ``additional_categories``. ``category_names()`` gives them in that order."""
+    """The answer schema the model decodes under: ``llm_client_shared.build_schema``, with the
+    case variants and the composite halves in the enum, since this path decodes under it (a model
+    that began a category with a capital letter could otherwise only finish it as a label spelt
+    that way). ``teater_category`` is the most relevant term; with ``terms_per_line`` above 1
+    (``TERMS_PER_LINE``, atrium-keyword-extract#2) up to ``terms_per_line - 1`` more follow in
+    ``additional_categories``, the more relevant first."""
     if not term_names:
         raise ValueError("term_names is empty — vocabulary failed to load or was fully truncated.")
-
-    # The category is decoded under the enum. A model that began it with a capital letter
-    # could then only finish it as a label spelt that way: lines about an `artefakt` came
-    # back as `Artemísion`, the one label starting "Art" (up to 18% of a model's lines in
-    # the 2026-10-12 runs). Every label is accepted with either case of its first letter,
-    # and category_name() returns the vocabulary's spelling.
-    # The accepted halves of composite labels go into the enum too and map back the same way
-    # (issue #2, Option 2): `jímka` decodes as itself and is recorded as `jáma odpadní/jímka`,
-    # instead of being finished as `jámová kultura`.
-    variants = {**composite_half_variants(term_names, halves), **_first_letter_variants(term_names)}
-    TermEnum = enum.Enum(
-        "TermEnum", {f"term_{i}": name for i, name in enumerate([*term_names, *variants])}
-    )
-
-    class ConstrainedEnrichment(BaseModel):
-        extracted_keywords_cs: List[str] = Field(
-            ...,
-            description=(
-                "Key Czech archaeological terms, methods, or objects found ONLY in "
-                "the text marked with (>>>). "
-                "DO NOT copy terms from the THEMATIC VOCABULARY list. "
-                "If no relevant archaeological terms appear in the target line, "
-                "return []. "
-                "If teater_category is 'Nerelevantní (meta-text)', MUST be []. "
-                "Do not extract names of researchers or administrative words. "
-                "Prefer normalised multi-word phrases over isolated single words."
-            ),
-        )
-        extracted_keywords_en: List[str] = Field(
-            ...,
-            description=(
-                "Accurate English translations of extracted_keywords_cs. "
-                "Do not copy Czech words unchanged."
-            ),
-        )
-        teater_category: TermEnum = Field(
-            ...,
-            description="The single most relevant category from the thematic vocabulary.",
-        )
-        confidence_score: float = Field(
-            ...,
-            ge=0.0,
-            le=1.0,
-            description=(
-                "Confidence that the selected teater_category is correct. "
-                "1.0 — unambiguous match, no interpretation required. "
-                "0.7–0.9 — reasonable but non-obvious match. "
-                "0.5–0.7 — multiple categories could apply. "
-                "< 0.5 — forced guess. "
-                "Do NOT output 1.0 uniformly — this field is used for filtering."
-            ),
-        )
-
-        def category_name(self) -> str:
-            value = self.teater_category.value
-            return variants.get(value, value)
-
-        def category_names(self) -> List[str]:
-            """The terms the model named, the most important first, each once."""
-            return [self.category_name()]
-
-    if terms_per_line <= 1:
-        return ConstrainedEnrichment
-
-    class RankedEnrichment(ConstrainedEnrichment):
-        additional_categories: List[TermEnum] = Field(
-            ...,
-            max_length=terms_per_line - 1,
-            description=(
-                f"Up to {terms_per_line - 1} more vocabulary entries the marked line itself also "
-                "supports, the more important first; [] when no other entry applies. Never "
-                "teater_category again, never 'Nerelevantní (meta-text)'."
-            ),
-        )
-
-        def category_names(self) -> List[str]:
-            names = [self.category_name()]
-            for term in self.additional_categories:
-                name = variants.get(term.value, term.value)
-                if name not in names and name != prompt_template.META_TEXT_TERM["cs"]:
-                    names.append(name)
-            return names
-
-    return RankedEnrichment
+    return _shared_build_schema(term_names, halves, terms_per_line, variants_in_enum=True)
 
 
 IdList = List[Dict[str, str]]
@@ -294,24 +201,7 @@ def _attach_category_ids(
     output field is then rewritten to the bare label so a qualifier never leaks past
     this pipeline into a downstream index.
     """
-    for record in enriched_results:
-        enrichment = record.get("enrichment")
-        if not isinstance(enrichment, dict):
-            continue
-        category = enrichment.get("teater_category", "")
-        if emit_ids:
-            enrichment["teater_category_ids"] = id_lookup.get(category, [])
-        bare = strip_map.get(category)
-        if bare is not None:
-            enrichment["teater_category"] = bare
-        # The ranked terms after the first (TERMS_PER_LINE > 1, #2) get the same treatment, in order.
-        additional = enrichment.get("additional_categories")
-        if isinstance(additional, list):
-            if emit_ids:
-                enrichment["additional_category_ids"] = [
-                    id_lookup.get(term, []) for term in additional
-                ]
-            enrichment["additional_categories"] = [strip_map.get(term, term) for term in additional]
+    attach_category_ids(enriched_results, id_lookup, strip_map, emit_ids)
 
 
 def _write_abort_marker(
