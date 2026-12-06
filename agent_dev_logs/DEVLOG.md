@@ -1719,6 +1719,9 @@ Documentation only; no code, test or configuration change.
 * **Docs:** the README's "On the `research` branch" section names every moved part with a link;
   `data_samples/README.md` names the moved samples; the `v2.1.0-beta` row links the branch and no longer counts
   `llm_run.py` among `test`'s paths; CONTRIBUTING's research section says how it is synced.
+* **A sample that was never committed:** `data_samples/README.md` has described `RECORD/CTX000000003.document.json`
+  and a call with it since #15, but only the `agent-skill` branch (#17) held the file. It is added: the hub's chain
+  record after nlp-enrich (`fixtures/chain/CTX000000003/records/3_nlp.json`, byte for byte), valid record 2.0.
 * **Logs:** the #2 export taken again (66 comments; motyc's request of 12-04 and the three around it were missing);
   Status lines in plans and digests 2 and 3; notes in `doc-schema-v2.plan.md`.
 * **The sync at each tag:** the pull request carries this repository's script, rehearsed with this branch standing in
