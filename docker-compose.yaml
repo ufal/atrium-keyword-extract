@@ -29,7 +29,7 @@ services:
     # The published names (atrium-project#69, roadmap B2): the target is part of the image
     # NAME, as docker-tool.reusable.yml publishes it -- `atrium-keyword-extract-api:<version>`,
     # never `atrium-keyword-extract:<version>-api` -- so `docker compose --profile api pull`
-    # fetches the released image. Same for `-llm` below.
+    # fetches the released image.
     image: ghcr.io/ufal/atrium-keyword-extract-api:${ATRIUM_VERSION:-dev}
     user: "${ATRIUM_UID:-10001}:0"   # see the kw service above (roadmap B6)
     build:
@@ -75,30 +75,6 @@ services:
     # own drain adds up to another 25s on top. Same budget as
     # docs/templates/k8s/atrium-service.deployment.yaml's terminationGracePeriodSeconds.
     stop_grace_period: 60s
-
-  kw-llm:
-    profiles: [llm]
-    # Built here only: the research LLM batch is not published with a release (atrium-project#67 R7).
-    image: atrium-keyword-extract-llm:local
-    pull_policy: build
-    user: "${ATRIUM_UID:-10001}:0"   # see the kw service above (roadmap B6)
-    build:
-      context: .
-      target: llm
-      args:
-        ATRIUM_RUNNER_IMAGE: atrium-keyword-extract-llm:local
-        ATRIUM_RUNNER_REPO: https://github.com/ufal/atrium-keyword-extract
-        ATRIUM_RUNNER_REF: ${ATRIUM_RUNNER_REF:-dev}
-    environment:
-      ATRIUM_RUNNER_IMAGE: atrium-keyword-extract-llm:local
-      ATRIUM_RUNNER_REPO: https://github.com/ufal/atrium-keyword-extract
-      ATRIUM_RUNNER_REF: ${ATRIUM_RUNNER_REF:-dev}
-      HF_HOME: /cache/huggingface
-      HF_TOKEN: ${HF_TOKEN:-}
-    volumes:
-      - ./data:/data
-      - hf-cache:/cache/huggingface
-      - ./llm_config.txt:/app/llm_config.txt:ro
 
 volumes:
   hf-cache:

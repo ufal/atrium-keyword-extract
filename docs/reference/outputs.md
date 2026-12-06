@@ -7,6 +7,7 @@ What `keywords.py` writes, and how to read each method's score. The service's re
 
 * **Input:** a directory of per-document files: CoNLL-U (nlp-enrich's `UDP/`), `*.teitok.xml`, ATRIUM records
   (`*.document.json`), line tables (`.csv`) or plain text (`.txt`), read by `kw_inputs.py` as the service reads them.
+  A `.txt` or `.csv` that is not UTF-8 fails its document.
 * **Output 1:** Master table with keywords per document (e.g., `keywords_summary.csv`).
 * **Output 2:** Per-document CSV files (e.g., `KW_PER_DOC/`).
 * **Output 3** (`--per-page`): per-document CSV files of the pages' keywords, `page`, `keyword`, `score`

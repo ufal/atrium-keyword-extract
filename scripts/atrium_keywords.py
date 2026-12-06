@@ -164,7 +164,8 @@ def text_doc_id(path: Path) -> str:
 
 
 def result_rows(name: str, result: dict) -> list[tuple]:
-    """(FILE, KIND, WHERE, TERM, SCORE, DETAIL) per keyword or per controlled line."""
+    """(FILE, KIND, WHERE, TERM, SCORE, DETAIL) per keyword or per controlled line. A controlled line's TERM is its
+    terms, the most relevant first (`teater_category`, then `additional_categories`)."""
     rows = []
     for keyword in result.get("keywords") or []:
         detail = f"{keyword.get('method')} #{keyword.get('rank')}"
@@ -180,7 +181,9 @@ def result_rows(name: str, result: dict) -> list[tuple]:
         english = "; ".join(item.get("extracted_keywords_en") or [])
         where = f"page {item.get('page')} line {item.get('line')}"
         detail = f"{found} / {english}" if found or english else ""
-        rows.append((name, "controlled", where, item.get("teater_category"), item.get("confidence_score"), detail))
+        terms = [item.get("teater_category"), *(item.get("additional_categories") or [])]
+        term = "; ".join(t for t in terms if t) or None
+        rows.append((name, "controlled", where, term, item.get("confidence_score"), detail))
     return rows
 
 

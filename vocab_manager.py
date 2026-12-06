@@ -56,7 +56,7 @@ OTHER_THEME = "Other"
 
 # Review status of one `_exclusions` entry — whose call the exclusion still is, not how
 # it was reached. Config-authored so a reviewer can move a branch between "already
-# ruled on" and "still open" by editing the file, rather than a set in vocab_review.py
+# ruled on" and "still open" by editing the file, rather than a set in code
 # that only a developer can reach (issue #6, O3/O4).
 #
 #   settled           already ruled on (M4/M3) and correctly excluded; not an open
@@ -85,9 +85,10 @@ OVERRIDE_KEYS = frozenset({"facet", "sub", "qualifier_cs", "same_as", "same_as_s
 
 # Which para_config.txt [components] entry each vocabulary source is declared as. Both
 # are CC0 (atrium-project#6; earlier paradata says CC BY-NC 4.0) and both are declared
-# *conditional*, meaning they only enter a run's effective licence when log_component()
-# actually names them — so a run that injects this vocabulary into its prompt and never
-# logs the component leaves its own sources unrecorded. Kept here, beside the sources themselves, so the mapping travels
+# *conditional*, meaning a run lists them among its components, each with its own terms, only
+# when log_component() actually names them; no licence is computed (atrium-project#6). So a run
+# that injects this vocabulary into its prompt and never logs the component leaves its own
+# sources unrecorded. Kept here, beside the sources themselves, so the mapping travels
 # with the vocabulary core into atrium-llm-enrich rather than being re-derived there.
 PARADATA_COMPONENTS = {"amcr": "amcr_vocab", "teater": "teater_data"}
 
@@ -153,7 +154,7 @@ def vocabulary_provenance(vocab_path: str) -> Dict[str, Any]:
 # declared: `active` says whether the prompt carries the clause, `prompt_markers` is how
 # to recognise it (a reworded prompt is then a config edit, not a code change), and
 # `covers` names the rules the wording actually reaches. Enforced at BUILD time only —
-# the prompt text itself stays in llm_run.py, this never rewrites it.
+# the prompt text itself is prompts/system_prompt.txt, and this never rewrites it.
 DEFAULT_GEO_GUARDRAIL_MARKERS = ("country name", "language name", "geographic region name")
 GEO_ETHNIC_STATUS = "open_geo_ethnic"
 
@@ -191,8 +192,8 @@ def concept_index(vocab_dir: str = "data_samples/vocab") -> Dict[str, Dict[str, 
     `taxonomy_config.json:_settings.nested_keep`. It is the wrong way:
     :meth:`VocabularyManager.get_prompt_string` serialises the ENTIRE nested structure
     into the model's system prompt, so those 707 Getty URIs and 5,594 source URIs would
-    be injected verbatim into every request. This repo maintains a whole reviewer sheet
-    (`context_budget.csv`) about how much of the vocabulary survives a context window;
+    be injected verbatim into every request. How much of the vocabulary survives a context
+    window is measured term by term (`context_budget.csv`, on the `research` branch);
     spending that budget on identifiers the model can neither read nor use would be a
     poor trade, and it would change model behaviour -- which populating a provenance
     field must not do.
@@ -1235,9 +1236,9 @@ class VocabularyManager:
 # different sources (AMCR "most/brod" vs. AMCR "most"; "muzeum/skanzen" vs. TEATER
 # "skanzen"), so it can only be found once nesting has already resolved dedup and
 # placement. find_composite_links() is the single definition both the actual
-# attachment (below) and vocab_review.py's reviewable CSV read from, so the report
-# a human reads and the vocabulary a model is offered can never quietly disagree
-# about what counts as a pair.
+# attachment (below) and the review sheet (vocab_review.py, on the research branch)
+# read from, so the report a human reads and the vocabulary a model is offered can
+# never quietly disagree about what counts as a pair.
 
 
 def find_composite_links(
