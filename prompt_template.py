@@ -1,16 +1,16 @@
 """
 prompt_template.py — the system prompt's instruction text, as data rather than code.
 
-The prompt used to be two string literals inside ``llm_run.py``. That made every
-wording change a Python edit, and it made one particular change — relaxing the
+The prompt used to be two string literals inside the GPU path's ``llm_run.py`` (now on the
+``research`` branch). That made every wording change a Python edit, and it made one particular change — relaxing the
 geographic guardrail (issue #6, C1/M11/M12) — a code change that had to be kept in step
 with a config file by hand. Both halves now live in a plain text file that a domain
 reviewer can edit, and which of its blocks reach the model is a set of flags in
 ``llm_config.txt``.
 
-**Import-light on purpose.** ``llm_run.py`` pulls in torch, transformers and pysqlite3;
-``vocab_build.py`` must not. Both need to know what the prompt says, so this module
-depends on nothing outside the standard library and can be imported from either side —
+**Import-light on purpose.** The clients pull in requests and pydantic; ``vocab_build.py``
+must not need them. Both need to know what the prompt says, so this module depends on
+nothing outside the standard library and can be imported from either side —
 which is what lets the build gate check the *rendered* prompt rather than grepping
 Python source for a sentence.
 
@@ -25,17 +25,17 @@ because that is how a block asks for a blank line before itself.
     [[role]]
     You are an expert archaeological data extractor. …
 
-    [[guardrail.geographic.strict]]
-    NEVER select a country name, …
+    [[guardrail.geographic.preference]]
+    Select a geographic, ethnic or dynastic term only when …
 
 Selection
 ---------
 :data:`REQUIRED_BLOCKS` always render. Every other block is gated by a flag in
-:data:`BLOCK_FLAGS` — a plain ``true``/``false`` in the config. The geographic guardrail
-is the one three-way switch (``strict`` / ``preference`` / ``off``), because that is the
-shape of the actual decision: the wording is not merely on or off, it has two forms and
-the vocabulary must agree with whichever is in force (see
-``vocab_manager.geo_guardrail_problems``).
+:data:`BLOCK_FLAGS` — a plain ``true``/``false`` in the config — except the geographic
+guardrail, which always renders in its decided wording, ``preference`` (issue #6, M11/M12):
+the vocabulary must agree with it (see ``vocab_manager.geo_guardrail_problems``). The
+vocabulary is laid out by facet and sub-group. The alternatives of both (``strict`` and
+``off``; ``facet`` and ``flat``) are on the ``research`` branch.
 """
 
 from __future__ import annotations
@@ -68,8 +68,8 @@ BLOCK_FLAGS: Dict[str, str] = {
     # atrium-keyword-extract#2 (2026-10-16): the decoder finishes whatever enum label shares the
     # prefix the model began, so a heading or a keyword it starts becomes an unrelated label
     # (`zvonice` for Bell Beaker vessels); the "most specific term" preference of 3 September and
-    # the confidence rubric reach the model only as prompt text (the GPU path never shows it the
-    # schema's descriptions).
+    # the confidence rubric reach the model only as prompt text (a decoder constrained to the
+    # schema never shows it the schema's descriptions).
     "rule.category_from_list": "PROMPT_CATEGORY_FROM_LIST",
     "rule.most_specific": "PROMPT_MOST_SPECIFIC",
     "rule.confidence": "PROMPT_CONFIDENCE_RUBRIC",
@@ -95,36 +95,21 @@ EXAMPLE_NO_TERMS_PLACEHOLDER = "{additional_categories_none}"
 EXAMPLE_ADDITIONAL_TERMS = ("vrcholný středověk", "základy")
 EXAMPLES_BLOCK = "examples"
 
-# The three-way switch. Values map to the block that carries that wording; "off" renders
-# no guardrail at all.
+# The geographic guardrail's wording, decided (issue #6, M11/M12: the geographic and cultural
+# branches are reinstated, so a line may take one of their terms when it is genuinely about it).
+# The block always renders; `strict` and `off`, the other two values the flag once had, are on
+# the `research` branch. The flag is still read so that a config asking for another wording is
+# refused rather than ignored.
 GEO_GUARDRAIL_FLAG = "PROMPT_GEO_GUARDRAIL"
-GEO_GUARDRAIL_BLOCKS: Dict[str, Optional[str]] = {
-    "strict": "guardrail.geographic.strict",
-    "preference": "guardrail.geographic.preference",
-    "off": None,
-}
-DEFAULT_GEO_GUARDRAIL = "strict"
+GEO_GUARDRAIL = "preference"
+GEO_GUARDRAIL_BLOCK = "guardrail.geographic.preference"
 
-# How the term list is laid out under the vocabulary header. @motyc asked to "distinguish
-# clearly between which terms are available to the model and how those terms are grouped
-# for inference", and to "check empirically how much facet placement affects the results
-# at all" once the whole vocabulary fits the context (issue #6, M2 — the half of that
-# ruling that is an experiment rather than a policy). It fits now, so the layout is a
-# flag: the same terms, in the same order, under three different amounts of structure.
-#
-#   facet_sub — "--- Facet / Subgroup ---", the shipped prompt: both curated levels
-#   facet     — "--- Facet ---" only: the facets, without the source's own second level
-#   flat      — no headers at all: the terms, and nothing claiming they belong together
-#
-# All three offer the same terms and truncate identically. What else moves is *order*:
-# grouping by sub-branch makes a facet's sub-groups contiguous, which `vocabulary_terms`
-# does not, so `facet_sub` is a permutation within each facet while `facet` and `flat`
-# keep the term order exactly. That gives two clean contrasts rather than one muddled
-# scale — `facet` vs `flat` isolates the headers alone, `facet_sub` vs `facet` measures
-# the source's second level (headers and adjacency together, as a real grouping is).
+# How the term list is laid out under the vocabulary header: "--- Facet / Subgroup ---", both
+# curated levels, the facet's sub-groups contiguous (issue #6, M2). The comparison layouts
+# (`facet`, `flat`) are on the `research` branch; the flag is read, like the guardrail's, only
+# to refuse another value.
 GROUPING_FLAG = "PROMPT_VOCAB_GROUPING"
-GROUPING_MODES = ("facet_sub", "facet", "flat")
-DEFAULT_GROUPING = "facet_sub"
+GROUPING = "facet_sub"
 
 # Blocks the vocabulary is rendered between: everything before `vocabulary.header` is
 # the instruction preamble, everything after it is appended once the terms are in.
@@ -154,9 +139,8 @@ def template_path(config: Optional[Dict[str, str]] = None, override: Optional[Pa
 
 
 def load_run_config(path: Path) -> Dict[str, str]:
-    """Read a ``KEY=VALUE`` config file. A duplicate of ``llm_utils.load_config`` on
-    purpose: that module imports torch, and both ``vocab_build.py`` and this module's
-    own tests need the prompt flags without paying for a GPU stack."""
+    """Read a ``KEY=VALUE`` config file, with the standard library only: ``vocab_build.py``
+    and this module's own tests need the prompt flags without the clients' dependencies."""
     config: Dict[str, str] = {}
     for raw in Path(path).read_text(encoding="utf-8").splitlines():
         line = raw.strip()
@@ -205,25 +189,26 @@ def _is_true(value: object, default: bool = True) -> bool:
     return str(value).strip().lower() in {"1", "true", "yes", "on"}
 
 
-def resolve_geo_guardrail(config: Optional[Dict[str, str]] = None) -> str:
-    """The configured guardrail mode, validated. See :data:`GEO_GUARDRAIL_BLOCKS`."""
-    raw = (config or {}).get(GEO_GUARDRAIL_FLAG, DEFAULT_GEO_GUARDRAIL)
-    mode = str(raw).strip().lower()
-    if mode not in GEO_GUARDRAIL_BLOCKS:
+def _decided(config: Optional[Dict[str, str]], flag: str, value: str) -> str:
+    """``value``, the decided setting of ``flag``. A config that asks for another one is refused:
+    the prompt would not be the one it describes."""
+    raw = (config or {}).get(flag)
+    if raw is not None and str(raw).strip().lower() != value:
         raise TemplateError(
-            f"{GEO_GUARDRAIL_FLAG}={raw!r} is not one of {sorted(GEO_GUARDRAIL_BLOCKS)}"
+            f"{flag}={raw!r}: the prompt renders {value!r} only; the other values are on the "
+            "research branch"
         )
-    return mode
+    return value
+
+
+def resolve_geo_guardrail(config: Optional[Dict[str, str]] = None) -> str:
+    """The guardrail's wording, :data:`GEO_GUARDRAIL`; refuses a config that sets another."""
+    return _decided(config, GEO_GUARDRAIL_FLAG, GEO_GUARDRAIL)
 
 
 def resolve_grouping(config: Optional[Dict[str, str]] = None) -> str:
-    """Which vocabulary layout is in force. An unknown value is an error, not a fallback:
-    a typo that silently rendered the default would make an ablation report a difference
-    that was never applied."""
-    mode = (config or {}).get(GROUPING_FLAG, DEFAULT_GROUPING).strip().lower()
-    if mode not in GROUPING_MODES:
-        raise TemplateError(f"{GROUPING_FLAG}={mode!r} is not one of {', '.join(GROUPING_MODES)}")
-    return mode
+    """The vocabulary's layout, :data:`GROUPING`; refuses a config that sets another."""
+    return _decided(config, GROUPING_FLAG, GROUPING)
 
 
 def resolve_terms_per_line(config: Optional[Dict[str, str]] = None) -> int:
@@ -250,27 +235,19 @@ def selected_blocks(blocks: Dict[str, str], config: Optional[Dict[str, str]] = N
     the one the config describes.
     """
     config = config or {}
-    mode = resolve_geo_guardrail(config)
-    guardrail_block = GEO_GUARDRAIL_BLOCKS[mode]
+    resolve_geo_guardrail(config)
+    resolve_grouping(config)
 
-    missing = [b for b in REQUIRED_BLOCKS if b not in blocks]
+    missing = [b for b in (*REQUIRED_BLOCKS, GEO_GUARDRAIL_BLOCK) if b not in blocks]
     if missing:
         raise TemplateError(f"prompt template is missing required block(s): {missing}")
-    if guardrail_block and guardrail_block not in blocks:
-        raise TemplateError(
-            f"{GEO_GUARDRAIL_FLAG}={mode!r} needs block [[{guardrail_block}]], "
-            "which the template does not define"
-        )
 
     chosen: List[str] = []
     for name in blocks:  # dict preserves the template's own order
-        if name in REQUIRED_BLOCKS:
+        if name in REQUIRED_BLOCKS or name == GEO_GUARDRAIL_BLOCK:
             chosen.append(name)
         elif name in BLOCK_FLAGS:
             if _is_true(config.get(BLOCK_FLAGS[name])):
-                chosen.append(name)
-        elif name in GEO_GUARDRAIL_BLOCKS.values():
-            if name == guardrail_block:
                 chosen.append(name)
         elif name == RANKED_TERMS_BLOCK:
             if resolve_terms_per_line(config) > 1:
@@ -298,8 +275,8 @@ def render(
 
     ``preamble`` runs from ``role`` through ``vocabulary.header`` inclusive and is what
     the term list is appended to; ``footer`` is everything after it (the examples). The
-    vocabulary itself is rendered by ``llm_run.build_system_prompt``, which is the only
-    place that knows about truncation.
+    vocabulary itself is rendered by ``llm_client_shared.build_system_prompt``, which is the
+    only place that knows about truncation.
     """
     blocks = blocks if blocks is not None else load_blocks(template_path(config, path))
     names = selected_blocks(blocks, config)
@@ -343,14 +320,13 @@ def _block_text(name: str, body: str, config: Optional[Dict[str, str]]) -> str:
 
 # ── The vocabulary half of the prompt ────────────────────────────────────────────
 #
-# These two functions used to live inside ``llm_run.build_system_prompt``. They are here
-# because two callers need the *same* answer and only one of them can import torch:
-# ``llm_run`` renders the prompt it sends, and the CLI below renders the prompt a
+# These two functions are here because two callers need the *same* answer:
+# ``llm_client_shared`` renders the prompt it sends, and the CLI below renders the prompt a
 # reviewer reads. A second copy of this loop would let the two drift, and a prompt
 # preview that is not the prompt is worse than no preview at all.
 #
-# Truncation deliberately stays in ``llm_run``: it needs a real tokenizer, and it is the
-# one part of prompt assembly that depends on the model rather than on the vocabulary.
+# Truncation deliberately stays in ``llm_client_shared``: it is the one part of prompt
+# assembly that depends on the model's window rather than on the vocabulary.
 
 META_TEXT_TERM = {
     "theme": "Administrative / Meta",
@@ -368,8 +344,8 @@ def vocabulary_terms(
     Each term carries ``theme``, ``sub``, ``cs`` and ``en``; a term that came from a
     source record also carries ``ids`` (its own ``{source, id}`` plus everything B1's
     dedup discarded onto it, M7) and, when B3 qualified it, ``bare_cs``. Neither extra
-    reaches the prompt text — ``llm_run`` uses them to build ``teater_category_ids`` and
-    to strip the qualifier back off the emitted label.
+    reaches the prompt text — ``llm_client_shared`` uses them to build ``teater_category_ids``
+    and to strip the qualifier back off the emitted label.
 
     ``excluded_themes`` is lower-cased theme names to withhold, defaulting to
     ``{"other"}``. The meta-text sentinel is always first: it is the answer for a line
@@ -405,56 +381,34 @@ def vocabulary_terms(
     return terms
 
 
-def group_titles(term_list: Sequence[dict], grouping: str = DEFAULT_GROUPING) -> List[str]:
-    """The header lines this layout would emit, in order — ``[]`` for ``flat``.
+def _title(term: dict) -> str:
+    theme, sub = term["theme"], (term.get("sub") or "")
+    return f"{theme} / {sub}" if sub else theme
 
-    Split out because the headers are the whole of what the grouping modes differ by, and
-    because the context-budget report has to charge them against the window.
-    """
-    if grouping == "flat":
-        return []
+
+def group_titles(term_list: Sequence[dict]) -> List[str]:
+    """The header lines the vocabulary block emits, in order. Split out because the
+    context budget has to charge them against the window."""
     titles: List[str] = []
     for t in term_list:
-        theme, sub = t["theme"], (t.get("sub") or "")
-        title = f"{theme} / {sub}" if (sub and grouping == "facet_sub") else theme
+        title = _title(t)
         if title not in titles:
             titles.append(title)
     return titles
 
 
-def vocabulary_block(term_list: Sequence[dict], grouping: Optional[str] = None) -> str:
-    """Render the term list under the configured amount of structure.
+def vocabulary_block(term_list: Sequence[dict]) -> str:
+    """Render the term list under "--- Facet / Subgroup ---" headers.
 
     Both AMCR and TEATER curate a second level — 50 heslars, and TEATER's depth-2 groups
-    — and the shipped ``facet_sub`` layout keeps both, because flattening a 700-term
-    facet into one undifferentiated list throws away structure a domain expert already
-    built. ``facet`` and ``flat`` are the comparison arms for M2's open question, not
-    proposals: they cost ~120 and ~130 header lines less, and whether that buys or costs
-    accuracy is exactly what nobody has measured.
-
-    Every mode emits the same terms. ``facet`` and ``flat`` emit them in ``term_list``
-    order; ``facet_sub`` reorders within each facet so its sub-groups are contiguous,
-    which is what grouping by sub-branch means. So ``facet`` vs ``flat`` varies the
-    headers alone, and ``facet_sub`` vs ``facet`` varies the second level.
-
-    ``grouping`` is a mode name; ``None`` means the shipped default. Pass what
-    ``resolve_grouping(config)`` returns to honour ``llm_config.txt``.
+    — and the layout keeps both, because flattening a 700-term facet into one
+    undifferentiated list throws away structure a domain expert already built. The terms
+    are those of ``term_list``, reordered within each facet so its sub-groups are
+    contiguous, which is what grouping by sub-branch means.
     """
-    grouping = grouping or DEFAULT_GROUPING
-    if grouping not in GROUPING_MODES:
-        raise TemplateError(
-            f"unknown grouping {grouping!r}; expected one of {', '.join(GROUPING_MODES)}"
-        )
-
-    if grouping == "flat":
-        lines = [f"- {t['cs']} ({t['en']})" for t in term_list]
-        return "\n" + "\n".join(lines) + "\n" if lines else ""
-
     groups: Dict[str, List[str]] = {}
     for t in term_list:
-        theme, sub = t["theme"], (t.get("sub") or "")
-        title = f"{theme} / {sub}" if (sub and grouping == "facet_sub") else theme
-        groups.setdefault(title, []).append(f"{t['cs']} ({t['en']})")
+        groups.setdefault(_title(t), []).append(f"{t['cs']} ({t['en']})")
 
     out: List[str] = []
     for title, lines in groups.items():
@@ -466,7 +420,7 @@ def vocabulary_block(term_list: Sequence[dict], grouping: Optional[str] = None) 
 def themes_withheld(path: Optional[Path] = None) -> set:
     """Theme names withheld from the prompt, read from taxonomy_config.json.
 
-    The same derivation ``llm_run.main`` makes: a theme reaches the model unless its
+    The same derivation the clients and the service make: a theme reaches the model unless its
     ``in_prompt`` is false, and absent the flag the default is everything except
     ``Other``. Read here so the CLI's rendered prompt matches the shipped one without
     importing the pipeline.
@@ -496,8 +450,8 @@ def render_full(
 
     This is the untruncated prompt: what the model sees when the context window holds
     the full vocabulary (``SKIP_TRUNCATION`` or a budget that fits, which at 128k it
-    does — see ``vocab_review.py --budget``). At a tighter window ``llm_run`` drops a
-    tail of terms; the instruction half is identical either way.
+    does). At a tighter window ``llm_client_shared`` drops a tail of terms; the instruction
+    half is identical either way.
     """
     import json
 
@@ -510,7 +464,7 @@ def render_full(
     vocab_data = json.loads(vocab_file.read_text(encoding="utf-8"))
     preamble, footer = render(config, path)
     terms = vocabulary_terms(vocab_data, themes_withheld(taxonomy_path))
-    return preamble + vocabulary_block(terms, resolve_grouping(config)) + footer
+    return preamble + vocabulary_block(terms) + footer
 
 
 # Chars per token, matching the ratio the vocabulary sheets use. Estimated rather than
@@ -527,14 +481,13 @@ def describe(config: Optional[Dict[str, str]] = None, path: Optional[Path] = Non
     """One line per block, for the run banner: what the model is being told, and what
     each rule costs. The cost matters because the instruction preamble competes with the
     vocabulary for the same budget — at a tight context window a rule kept is terms
-    dropped (see ``vocab_review.py --budget``)."""
+    dropped."""
     blocks = load_blocks(template_path(config, path))
     active = set(selected_blocks(blocks, config))
-    mode = resolve_geo_guardrail(config)
     total = sum(block_cost(body) for name, body in blocks.items() if name in active)
     lines = [
-        f"  prompt blocks (geo guardrail: {mode}, vocabulary grouping: "
-        f"{resolve_grouping(config)}) — ~{total} tokens of instructions"
+        f"  prompt blocks (geo guardrail: {GEO_GUARDRAIL}, vocabulary grouping: "
+        f"{GROUPING}) — ~{total} tokens of instructions"
     ]
     for name, body in blocks.items():
         mark = "on " if name in active else "off"
@@ -543,17 +496,14 @@ def describe(config: Optional[Dict[str, str]] = None, path: Optional[Path] = Non
 
 
 def guardrail_text(config: Optional[Dict[str, str]] = None, path: Optional[Path] = None) -> str:
-    """Just the guardrail wording currently in force ("" when the mode is ``off``).
+    """Just the guardrail wording in force.
 
     ``vocab_build.py`` checks this against ``taxonomy_config.json``'s declared
     ``geo_guardrail``, so the vocabulary and the prompt cannot disagree about whether
     geographic terms are selectable.
     """
-    mode = resolve_geo_guardrail(config)
-    block = GEO_GUARDRAIL_BLOCKS[mode]
-    if block is None:
-        return ""
-    return load_blocks(template_path(config, path)).get(block, "")
+    resolve_geo_guardrail(config)
+    return load_blocks(template_path(config, path)).get(GEO_GUARDRAIL_BLOCK, "")
 
 
 def output_template(path: Optional[Path] = None) -> dict:
@@ -585,15 +535,14 @@ def output_record_fields(path: Optional[Path] = None) -> Sequence[str]:
 # artifact this repository has twice let go stale (union_nested.json, a5e3c8a and
 # d4c46b2): committed, useful, and derived from files that keep moving.
 #
-# So they are generated, never hand-edited. `--write` regenerates all four and `--check`
+# So they are generated, never hand-edited. `--write` regenerates all three and `--check`
 # fails if any is out of date, in the same shape as `vocab_build.py --from-flat --check`.
 
 SHEET_DIR = REPO_ROOT / "prompts"
-GUARDRAIL_DIFF_PAIR = ("PROMPT_GEO_GUARDRAIL=strict", "PROMPT_GEO_GUARDRAIL=preference")
 
 
 def sheet_contents(config: Optional[Dict[str, str]] = None) -> Dict[str, str]:
-    """The four committed sheets, by filename, as the CLI would print them.
+    """The three committed sheets, by filename, as the CLI would print them.
 
     Kept in one function so the writer and the drift check cannot disagree about what
     "up to date" means.
@@ -603,7 +552,6 @@ def sheet_contents(config: Optional[Dict[str, str]] = None) -> Dict[str, str]:
         "prompt_blocks.txt": describe(config) + "\n",
         "prompt_preview.txt": "\n" + _preview_text(config),
         "prompt_full.txt": "\n" + render_full(config),
-        "prompt_guardrail_diff.txt": _diff_text(config, *GUARDRAIL_DIFF_PAIR),
     }
 
 
@@ -637,8 +585,8 @@ def write_sheets(
 
 # ── CLI: read the prompt without running the pipeline ────────────────────────────
 #
-# A reviewer deciding whether a rule is worth its tokens should not have to start a GPU
-# job to find out what the model is currently told. `--preview` prints the rendered
+# A reviewer deciding whether a rule is worth its tokens should not have to call a model
+# to find out what the model is currently told. `--preview` prints the rendered
 # instruction text with the term list elided; `--full` prints the real thing, all 4 712
 # terms of it, which is the version to redirect into a file and read or diff between
 # builds; `--diff` shows what changes between two flag settings, which is the form a
@@ -717,7 +665,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         nargs=2,
         metavar=("KEY=VALUE", "KEY=VALUE"),
         help="unified diff of the prompt under two settings, e.g. "
-        "--diff PROMPT_GEO_GUARDRAIL=strict PROMPT_GEO_GUARDRAIL=preference",
+        "--diff PROMPT_EXAMPLES=true PROMPT_EXAMPLES=false",
     )
     parser.add_argument(
         "--set",

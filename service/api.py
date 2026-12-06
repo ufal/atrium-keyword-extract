@@ -13,7 +13,7 @@ record after nlp-enrich (or plain text) in, its keywords out. Two kinds run here
   describes it (``teater_category``, with the ``{source, id}`` records behind it) and the
   keywords found in it, as the record's ``enrichment`` block; and the entity links to AMČR and
   AAT (``entities[].pid``). The prompt is ``prompts/system_prompt.txt`` under the ``PROMPT_*``
-  flags of ``llm_config.txt`` — the GPU research path's prompt — and the model is reached
+  flags of ``llm_config.txt`` — the batch clients' prompt too — and the model is reached
   through an inference service (``LLM_BACKEND``: OpenRouter or a local Ollama), never loaded
   into this image (``llm_client_shared.py``). A deployment without a configured backend answers
   ``kind=controlled`` and ``kind=both`` with 501.
@@ -381,10 +381,12 @@ class ControlledPrompt(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     geo_guardrail: str = Field(
-        description="`PROMPT_GEO_GUARDRAIL`: `strict`, `preference` or `off`."
+        description="The geographic guardrail's wording: `preference` (a geographic, ethnic or "
+        "dynastic term only when the line is about it)."
     )
     vocabulary_grouping: str = Field(
-        description="`PROMPT_VOCAB_GROUPING`: `facet_sub`, `facet` or `flat`."
+        description="The vocabulary's layout in the prompt: `facet_sub` (facet and sub-group "
+        "headers)."
     )
     blocks: List[str] = Field(
         default_factory=list,
@@ -483,7 +485,7 @@ def _load_controlled() -> Dict[str, Any]:
     the controlled kind pays nothing for it: the vocabulary is loaded and the prompt rendered only
     for a configured backend. The environment wins over the config file (``LLM_CONFIG``,
     llm_config.txt), which also carries the ``PROMPT_*`` flags, ``VOCAB_PATH``,
-    ``EMIT_CATEGORY_IDS`` and the line-filter settings the GPU path reads.
+    ``EMIT_CATEGORY_IDS`` and the line-filter settings the batch clients read.
     """
     import requests
 

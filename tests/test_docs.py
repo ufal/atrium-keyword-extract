@@ -30,8 +30,6 @@ DOCS = [
     "CONTRIBUTING.md",
     "prompts/RUNBOOK.md",
     "data_samples/vocab/RUNBOOK.md",
-    "data_samples/vocab/6.O3O4.decision-package.md",
-    "data_samples/vocab/6.D-eval.decision-package.md",
     "service/README.md",
 ]
 
@@ -114,10 +112,8 @@ def test_the_prompt_runbook_gates_each_block_by_its_real_flag():
     rows = _markdown_table(_prompt_runbook(), "Block")
     for cells in rows:
         block, flag = cells[0].strip("`"), cells[1].strip("`*")
-        if block in pt.REQUIRED_BLOCKS:
+        if block in pt.REQUIRED_BLOCKS or block == pt.GEO_GUARDRAIL_BLOCK:
             assert flag == "always", f"{block} always renders; the table says {flag!r}"
-        elif block in pt.GEO_GUARDRAIL_BLOCKS.values():
-            assert flag == pt.GEO_GUARDRAIL_FLAG
         elif block == pt.RANKED_TERMS_BLOCK:
             assert flag == pt.TERMS_PER_LINE_FLAG, f"{block} renders when TERMS_PER_LINE is above 1"
         else:
@@ -128,8 +124,6 @@ def test_the_prompt_runbook_names_every_prompt_flag():
     doc = _prompt_runbook()
     flags = {
         pt.TEMPLATE_PATH_FLAG,
-        pt.GEO_GUARDRAIL_FLAG,
-        pt.GROUPING_FLAG,
         pt.TERMS_PER_LINE_FLAG,
     } | set(pt.BLOCK_FLAGS.values())
     missing = sorted(f for f in flags if f not in doc)
@@ -137,35 +131,26 @@ def test_the_prompt_runbook_names_every_prompt_flag():
 
 
 def test_the_documented_flag_count_matches_the_flags_that_exist():
-    """The runbook says "thirteen" (TERMS_PER_LINE joined on 2026-12-03, #2). If a fourteenth is
-    added, that heading becomes wrong in a way no reader can catch."""
+    """The runbook says "eleven" (TERMS_PER_LINE joined on 2026-12-03, #2; the guardrail and the
+    layout stopped being flags on 2026-12-06). If a twelfth is added, that heading becomes wrong
+    in a way no reader can catch."""
     flags = {
         pt.TEMPLATE_PATH_FLAG,
-        pt.GEO_GUARDRAIL_FLAG,
-        pt.GROUPING_FLAG,
         pt.TERMS_PER_LINE_FLAG,
     } | set(pt.BLOCK_FLAGS.values())
-    assert len(flags) == 13, (
+    assert len(flags) == 11, (
         f"{len(flags)} prompt flags now exist — update the count in prompts/RUNBOOK.md, "
-        "which says thirteen"
+        "which says eleven"
     )
-    assert "The thirteen flags" in _prompt_runbook()
-
-
-def test_the_documented_grouping_modes_are_the_modes_that_exist():
-    doc = _prompt_runbook()
-    for mode in pt.GROUPING_MODES:
-        assert f"`{mode}`" in doc, f"grouping mode {mode} is undocumented"
+    assert "The eleven flags" in _prompt_runbook()
 
 
 def test_the_shipped_config_states_every_flag_the_docs_describe():
-    """A flag documented but absent from `llm_config.txt` runs on its code default, which
-    is how `PROMPT_GEO_GUARDRAIL` could silently revert to `strict` after M11 relaxed it."""
+    """A flag documented but absent from `llm_config.txt` runs on its code default, silently:
+    the config is what a reader checks to learn what the model is told."""
     config = pt.load_run_config(REPO_ROOT / "llm_config.txt")
     flags = {
         pt.TEMPLATE_PATH_FLAG,
-        pt.GEO_GUARDRAIL_FLAG,
-        pt.GROUPING_FLAG,
         pt.TERMS_PER_LINE_FLAG,
     } | set(pt.BLOCK_FLAGS.values())
     missing = sorted(f for f in flags if f not in config)
@@ -183,23 +168,3 @@ def test_the_vocabulary_runbook_counts_its_own_directory_correctly():
     assert int(claim.group(1)) == actual, (
         f"RUNBOOK.md says {claim.group(1)} files, the directory holds {actual}"
     )
-
-
-def test_the_vocabulary_runbook_lists_every_review_sheet_flag():
-    """Each `vocab_review.py` sheet must appear in the runbook's command block, or a
-    reviewer never learns the sheet exists."""
-    import vocab_review as vr
-
-    doc = (REPO_ROOT / "data_samples" / "vocab" / "RUNBOOK.md").read_text(encoding="utf-8")
-    parser = vr.build_parser()
-    # --all and the three path options are plumbing, not sheets.
-    plumbing = {"--help", "--all", "--vocab-dir", "--config", "--overrides"}
-    sheet_flags = [
-        option
-        for action in parser._actions
-        for option in action.option_strings
-        if option.startswith("--") and option not in plumbing
-    ]
-    assert len(sheet_flags) == 9, f"{len(sheet_flags)} sheets now — the runbook says nine"
-    missing = sorted(f for f in sheet_flags if f not in doc)
-    assert not missing, f"data_samples/vocab/RUNBOOK.md does not document {missing}"

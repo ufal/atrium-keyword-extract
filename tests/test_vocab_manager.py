@@ -744,8 +744,7 @@ WITHOUT_CLAUSE = "Select the SINGLE most relevant category."
 def test_the_shipped_config_and_the_shipped_prompt_agree():
     """The invariant the build gate exists to hold: nothing in the repo today offers a
     term the prompt forbids the model from selecting. Reads the guardrail through
-    prompt_template rather than grepping llm_run.py — the wording is a config-selected
-    block now, so the only honest source is the one the runtime renders from."""
+    prompt_template, the source the runtime renders from."""
     import prompt_template
 
     root = _repo_root()
@@ -1388,7 +1387,8 @@ def test_shipped_same_as_baseline_is_unchanged():
     @david-spacil's review of 2026-11-09 (PR #4) declared 35 `same_as` pairs in
     taxonomy_overrides.json: 29 duplicate Chronology periods, `kříž/boží muka` ≡
     `boží muka a křížky` and five more duplicate spellings. Detection still yields the
-    102; test_vocab_review.py checks that the 35 are exactly the declared ones."""
+    102; the review tests (on the research branch) check that the 35 are exactly the declared
+    ones."""
     import json as _json
 
     nested = _json.loads(

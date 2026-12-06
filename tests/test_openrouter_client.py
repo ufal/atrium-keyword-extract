@@ -379,7 +379,7 @@ def test_input_that_never_reached_the_model_writes_no_record(
 # llm-enrich's copy of these clients sent a prompt of its own: the strict geographic
 # guardrail after the vocabulary had reinstated the geographic terms, no PROMPT_* flag, no
 # teater_category_ids, and a bracketed homonym's qualifier left on the label. They now send
-# the GPU path's prompt (prompts/system_prompt.txt) and attach what llm_run.py attaches.
+# the template's prompt (prompts/system_prompt.txt) and attach the ids behind the label.
 
 
 def _enriched(env):
@@ -397,7 +397,7 @@ def test_the_model_is_sent_the_templates_prompt_with_the_configured_guardrail(
     system = sent[0][0]["content"]
     assert "Select a geographic, ethnic or dynastic term only when" in system  # preference
     assert "NEVER select a country name" not in system  # the strict wording llm-enrich sent
-    assert "--- Site Types / sídlo elity ---" in system  # PROMPT_VOCAB_GROUPING=facet_sub
+    assert "--- Site Types / sídlo elity ---" in system  # facet and sub-group headers
     assert "- kostel (church)" in system and system.rstrip().endswith("}")  # the examples close it
 
 
@@ -441,11 +441,23 @@ def test_emit_category_ids_false_leaves_the_ids_out(remote_client_env, stub_llm)
 def test_a_prompt_that_contradicts_the_vocabulary_refuses_to_start(
     remote_client_env, stub_llm, capsys
 ):
-    """No PROMPT_GEO_GUARDRAIL in the config renders the strict wording, which forbids what
-    the reinstated vocabulary offers (taxonomy_config.json: geo_guardrail inactive)."""
+    """A template whose guardrail forbids what the reinstated vocabulary offers
+    (taxonomy_config.json: geo_guardrail inactive): here, the strict wording put back."""
+    import prompt_template
+
     env = remote_client_env
+    blocks = prompt_template.DEFAULT_TEMPLATE.read_text(encoding="utf-8")
+    preference = prompt_template.load_blocks()[prompt_template.GEO_GUARDRAIL_BLOCK]
+    template = env.root / "system_prompt.txt"
+    template.write_text(
+        blocks.replace(
+            preference,
+            "NEVER select a country name, language name, or geographic region name.\n",
+        ),
+        encoding="utf-8",
+    )
     env.config.write_text(
-        env.config.read_text(encoding="utf-8").replace("PROMPT_GEO_GUARDRAIL=preference\n", ""),
+        env.config.read_text(encoding="utf-8") + f"PROMPT_TEMPLATE={template}\n",
         encoding="utf-8",
     )
     sent = stub_llm(openrouter_client)

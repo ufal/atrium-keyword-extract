@@ -1670,3 +1670,39 @@ Documentation only; no code, test or configuration change.
   `test_controlled_live.py` (the shape); the stub answers several terms. `data_samples/vocab/context_budget.csv`
   regenerated (the longer prompt fits about 20 fewer terms at 8k and 32k).
 * **Not pushed.**
+
+## 2026-12-06 — the research split: the GPU path, the vocabulary review, the prompt alternatives and the decision models leave `test`
+
+* **Asked (the user, 12-04):** the default branches carry the production tool only; experimental code and docs
+  live on a `research` branch in every tool repository (motyc on #2, `7411504181`; the user, `7411736657`).
+* **Moved to `research`:**
+  * the GPU research path: `llm_run.py`, `llm_utils.py`, `requirements_llm.txt`, the Dockerfile's `llm` target,
+    `llm-image.yml`, `gpu-inference.yml`, compose `kw-llm` (both files), the GPU keys of `llm_config.txt`
+    (`MODEL_KEY`, `HF_TOKEN`, `PREFILL_CHUNK_SIZE`, `REUSE_PROMPT_CACHE`, the inference overrides), four tests and
+    parts of two; `build_schema`'s `variants_in_enum`; the env-contract entries `HF_TOKEN` and
+    `PYTORCH_CUDA_ALLOC_CONF`;
+  * its sample runs: `data_samples/KW_PER_DOC_LLM_*` (22 folders); `ker_data/`;
+  * the vocabulary review: `vocab_review.py`, `corpus_review.py`, their tests, the eight review sheets, the four
+    corpus sheets, both decision packages, §2–3 of `data_samples/vocab/RUNBOOK.md`, the sheet gate of
+    `vocab-drift.yml` and `test_docs.py`'s sheet test;
+  * the decision models (#3, atrium-project#83): `dm_run.py`, `decision_client.py`, `decisions/`,
+    `docs/reference/parked.md`, three tests with the parity pin, `para-drift.yml`'s `vendored-from` entry, the
+    `decision_model` row, `DECISION_*`.
+* **The prompt's decided settings:** the geographic guardrail always renders its `preference` block and the
+  vocabulary its facet-and-sub-group layout. `PROMPT_GEO_GUARDRAIL` and `PROMPT_VOCAB_GROUPING` leave `llm_config.txt`;
+  a config that sets another value is refused (`TemplateError`, so a client exits and the service does not start its
+  controlled kind). The `strict` block and `prompts/prompt_guardrail_diff.txt` moved. `prompt_full.txt` and
+  `prompt_preview.txt` are byte-identical; `prompt_blocks.txt` loses the `[off]` strict line. `/info` keeps
+  `geo_guardrail` and `vocabulary_grouping`; `service/openapi.json` changes only their descriptions.
+* **Stays:** the harvest and build (`vocab_sources.py`, `vocab_build.py`, `vocab-refresh.yml`, the build half of
+  `vocab-drift.yml`), the files the service reads, `composite_halves.csv` (data; its generator is on `research`),
+  `vocab_manager.py`, the batch clients, `docker-compose.gpu.yaml` for KeyBERT.
+* **Vocabulary sidecars:** `taxonomy_config.json`'s comments name the moved files, so the three `*.meta.json` carry its
+  new SHA-256 and a new `generated_utc`; `vocab_build.py --from-flat --skos --check` passes, no term moved.
+* **Docs:** README, usage, how-it-works, development, licences, the service README, `data_samples/README.md`, both
+  RUNBOOKs, CONTRIBUTING (the `research` row and section; the `v2.1.0-beta` row); plans 2 and 3.
+* **CI:** `max-skips` 7 → 6: the decision-parity test that skipped is gone.
+* **Branch:** `research` (`9b5d588`, `v2.0.2-beta`) moves to `test` with #2's tooling restored from `v2.0.2-beta` and
+  `llm_run.py --vocab` put back on #20's `llm_run.py`, before this pull request merges; afterwards it takes fixes
+  from `test` file by file, never by merge or rebase.
+* **Not pushed.**

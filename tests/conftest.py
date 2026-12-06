@@ -201,11 +201,7 @@ TOY_VOCAB = {
 
 @pytest.fixture
 def remote_client_env(tmp_path):
-    """A self-contained working tree for a one-document openrouter/ollama ``main()`` run.
-
-    The config carries the shipped prompt flags' one decision that matters here: the relaxed
-    geographic guardrail the reinstated vocabulary needs (the clients refuse a contradiction).
-    """
+    """A self-contained working tree for a one-document openrouter/ollama ``main()`` run."""
     import json
 
     vocab = tmp_path / "vocab.json"
@@ -219,7 +215,6 @@ def remote_client_env(tmp_path):
                 f"PARADATA_DIR={tmp_path / 'paradata'}",
                 f"OUTPUT_DIR={tmp_path / 'out'}",
                 "INCLUDE_NON_TEXT=true",
-                "PROMPT_GEO_GUARDRAIL=preference",
                 "",
             ]
         ),

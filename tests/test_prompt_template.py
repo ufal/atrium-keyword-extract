@@ -39,7 +39,7 @@ def test_every_shipped_block_is_reachable():
     known = (
         set(pt.REQUIRED_BLOCKS)
         | set(pt.BLOCK_FLAGS)
-        | {b for b in pt.GEO_GUARDRAIL_BLOCKS.values() if b}
+        | {pt.GEO_GUARDRAIL_BLOCK}
         | {pt.RANKED_TERMS_BLOCK}
     )
     assert set(_blocks()) <= known, f"unreachable blocks: {set(_blocks()) - known}"
@@ -85,8 +85,7 @@ def test_default_config_renders_every_optional_block():
     pipeline has always sent, not a silently reduced one."""
     chosen = set(pt.selected_blocks(_blocks(), {}))
     assert set(pt.BLOCK_FLAGS) <= chosen
-    assert "guardrail.geographic.strict" in chosen
-    assert "guardrail.geographic.preference" not in chosen
+    assert "guardrail.geographic.preference" in chosen
 
 
 @pytest.mark.parametrize("block,flag", sorted(pt.BLOCK_FLAGS.items(), key=lambda kv: kv[1]))
@@ -102,23 +101,34 @@ def test_required_blocks_ignore_every_flag():
     assert set(pt.REQUIRED_BLOCKS) <= set(chosen)
 
 
+def test_the_guardrail_renders_its_decided_wording_whatever_the_flags():
+    off = {v: "false" for v in pt.BLOCK_FLAGS.values()}
+    for config in ({}, {"PROMPT_GEO_GUARDRAIL": "preference"}, off):
+        chosen = pt.selected_blocks(_blocks(), config)
+        assert pt.GEO_GUARDRAIL_BLOCK in chosen
+    assert "guardrail.geographic.strict" not in _blocks()
+
+
 @pytest.mark.parametrize(
-    "mode,expected",
+    "flag,value",
     [
-        ("strict", "guardrail.geographic.strict"),
-        ("preference", "guardrail.geographic.preference"),
-        ("off", None),
+        ("PROMPT_GEO_GUARDRAIL", "strict"),
+        ("PROMPT_GEO_GUARDRAIL", "off"),
+        ("PROMPT_VOCAB_GROUPING", "flat"),
+        ("PROMPT_VOCAB_GROUPING", "facet"),
     ],
 )
-def test_the_guardrail_switch_picks_exactly_one_wording(mode, expected):
-    chosen = set(pt.selected_blocks(_blocks(), {"PROMPT_GEO_GUARDRAIL": mode}))
-    geo = {b for b in pt.GEO_GUARDRAIL_BLOCKS.values() if b} & chosen
-    assert geo == ({expected} if expected else set())
+def test_a_config_asking_for_a_wording_or_layout_that_moved_is_refused(flag, value):
+    """`strict`, `off`, `facet` and `flat` are on the research branch. A config that still
+    asks for one would otherwise get a prompt it does not describe."""
+    with pytest.raises(pt.TemplateError, match=f"{flag}.*research branch"):
+        pt.selected_blocks(_blocks(), {flag: value})
 
 
-def test_an_unknown_guardrail_mode_is_an_error():
-    with pytest.raises(pt.TemplateError, match="PROMPT_GEO_GUARDRAIL"):
-        pt.selected_blocks(_blocks(), {"PROMPT_GEO_GUARDRAIL": "loose"})
+def test_the_decided_values_are_accepted_when_a_config_states_them():
+    config = {"PROMPT_GEO_GUARDRAIL": " Preference ", "PROMPT_VOCAB_GROUPING": "facet_sub"}
+    assert pt.resolve_geo_guardrail(config) == "preference"
+    assert pt.resolve_grouping(config) == "facet_sub"
 
 
 def test_a_template_missing_the_selected_guardrail_is_an_error(tmp_path):
@@ -128,8 +138,8 @@ def test_a_template_missing_the_selected_guardrail_is_an_error(tmp_path):
     f.write_text(
         "[[role]]\nr\n[[rule.json_only]]\nj\n[[vocabulary.header]]\nV:\n", encoding="utf-8"
     )
-    with pytest.raises(pt.TemplateError, match="which the template does not define"):
-        pt.selected_blocks(pt.load_blocks(f), {"PROMPT_GEO_GUARDRAIL": "strict"})
+    with pytest.raises(pt.TemplateError, match="guardrail.geographic.preference"):
+        pt.selected_blocks(pt.load_blocks(f), {})
 
 
 # ── rendering ───────────────────────────────────────────────────────────────────
@@ -152,8 +162,9 @@ def test_the_default_render_is_the_prompt_the_pipeline_shipped_with():
     template existed. Moving text into a file must not change what the model reads —
     otherwise every score before and after this refactor is incomparable. The three issue-#2
     blocks (on by default) are switched off here, and one term a line is asked for, so the
-    committed runs stay reproducible. One sentence did change on purpose: `task.select` no longer
-    says SINGLE, since several terms a line are the standard (#2, 2026-12-04)."""
+    committed runs stay reproducible. Two sentences did change on purpose: `task.select` no longer
+    says SINGLE, since several terms a line are the standard (#2, 2026-12-04), and the geographic
+    guardrail is the relaxed wording (issue #6, M11/M12), the only one the template keeps."""
     preamble, footer = pt.render(
         {**{flag: "false" for flag in _ISSUE2_FLAGS}, pt.TERMS_PER_LINE_FLAG: "1"}
     )
@@ -171,10 +182,8 @@ def test_the_default_render_is_the_prompt_the_pipeline_shipped_with():
         "a generic heading (e.g. page numbers, titles, author names, 'Práce:', "
         "'Obsah:', literature references) or lacks direct archaeological context, "
         "you MUST select 'Nerelevantní (meta-text)'.\n"
-        "NEVER select a country name, language name, or geographic region name "
-        "as the teater_category for any line — including administrative lines. "
-        "For any line that lacks direct archaeological significance, "
-        "you MUST use 'Nerelevantní (meta-text)'.\n"
+        "Select a geographic, ethnic or dynastic term only when the line is genuinely "
+        "about it; prefer an archaeological content term otherwise.\n"
         "When extracting keywords, normalize obvious OCR artifacts and typos to "
         "their correct Czech forms. "
         "Do NOT include garbled tokens or split words as keywords. "
@@ -219,22 +228,34 @@ def test_turning_a_block_off_removes_exactly_that_text():
 def test_the_template_path_is_configurable(tmp_path):
     f = tmp_path / "variant.txt"
     f.write_text(
-        "[[role]]\nvariant role\n[[rule.json_only]]\nj\n[[vocabulary.header]]\nV:\n",
+        "[[role]]\nvariant role\n[[guardrail.geographic.preference]]\ng\n"
+        "[[rule.json_only]]\nj\n[[vocabulary.header]]\nV:\n",
         encoding="utf-8",
     )
-    preamble, _ = pt.render({"PROMPT_TEMPLATE": str(f), "PROMPT_GEO_GUARDRAIL": "off"})
+    preamble, _ = pt.render({"PROMPT_TEMPLATE": str(f)})
     assert preamble.startswith("variant role")
 
 
 # ── the guardrail's two halves ──────────────────────────────────────────────────
 
 
-def test_guardrail_text_returns_the_wording_actually_in_force():
-    strict = pt.guardrail_text({"PROMPT_GEO_GUARDRAIL": "strict"})
-    pref = pt.guardrail_text({"PROMPT_GEO_GUARDRAIL": "preference"})
-    assert "NEVER select a country name" in strict
-    assert "genuinely about it" in pref
-    assert pt.guardrail_text({"PROMPT_GEO_GUARDRAIL": "off"}) == ""
+def test_guardrail_text_returns_the_wording_in_force():
+    assert "genuinely about it" in pt.guardrail_text({})
+    assert pt.guardrail_text({}) == pt.guardrail_text({"PROMPT_GEO_GUARDRAIL": "preference"})
+
+
+def test_the_decided_wording_carries_none_of_the_markers_of_a_ban():
+    """`geo_guardrail.prompt_markers` is how the build recognises a wording that forbids the
+    geographic terms. The taxonomy reinstated them (`active` false), so the wording in force
+    must not read as a ban, or the build would refuse the shipped vocabulary."""
+    from vocab_manager import VocabularyManager
+
+    manager = VocabularyManager(
+        config_path=str(REPO_ROOT / "data_samples" / "taxonomy_config.json")
+    )
+    wording = pt.guardrail_text({}).lower()
+    for marker in manager.geo_guardrail()["prompt_markers"]:
+        assert marker.lower() not in wording, f"marker {marker!r} in the decided wording"
 
 
 def test_the_shipped_config_and_the_shipped_taxonomy_agree():
@@ -249,24 +270,11 @@ def test_the_shipped_config_and_the_shipped_taxonomy_agree():
     assert manager.geo_guardrail_problems(pt.guardrail_text(config)) == []
 
 
-def test_the_strict_wording_carries_every_marker_the_config_looks_for():
-    """`geo_guardrail.prompt_markers` is how the build recognises the clause. If the
-    wording is edited without the markers, the gate silently stops detecting it."""
-    from vocab_manager import VocabularyManager
-
-    manager = VocabularyManager(
-        config_path=str(REPO_ROOT / "data_samples" / "taxonomy_config.json")
-    )
-    strict = pt.guardrail_text({"PROMPT_GEO_GUARDRAIL": "strict"}).lower()
-    for marker in manager.geo_guardrail()["prompt_markers"]:
-        assert marker.lower() in strict, f"marker {marker!r} not in the strict wording"
-
-
 # ── the CLI: reading the prompt without a GPU run ───────────────────────────────
 
 
 def test_blocks_lists_every_block_with_its_state(capsys):
-    assert pt.main(["--blocks"]) == 0
+    assert pt.main(["--blocks", "--set", "PROMPT_EXAMPLES=false"]) == 0
     out = capsys.readouterr().out
     for name in pt.load_blocks():
         assert name in out
@@ -289,28 +297,26 @@ def test_blocks_reports_a_token_cost_per_rule(capsys):
 def test_preview_prints_the_prompt_and_marks_where_the_vocabulary_goes(capsys):
     """The term list is 4 700 lines and lives in the built artifact; a preview that
     dumped it would be unreadable and would duplicate union_nested.json."""
-    assert pt.main(["--preview", "--set", "PROMPT_GEO_GUARDRAIL=strict"]) == 0
+    assert pt.main(["--preview"]) == 0
     out = capsys.readouterr().out
     assert "You are an expert archaeological data extractor" in out
-    assert "NEVER select a country name" in out
+    assert "genuinely about it" in out
     assert "the vocabulary term list is injected here" in out
     assert out.index("THEMATIC VOCABULARY") < out.index("EXAMPLES")
 
 
-def test_diff_shows_exactly_the_guardrail_swap(capsys):
-    """The M11/M12 decision, in one command: what changes when the wording is relaxed.
-    A reviewer ruling on prompt text should be able to read the change, not infer it."""
+def test_diff_shows_exactly_the_block_a_flag_removes(capsys):
+    """A wording decision in one command: what changes when a rule is switched off. A
+    reviewer ruling on prompt text should be able to read the change, not infer it."""
     assert (
-        pt.main(["--diff", "PROMPT_GEO_GUARDRAIL=strict", "PROMPT_GEO_GUARDRAIL=preference"]) == 0
+        pt.main(["--diff", "PROMPT_OCR_NORMALISATION=true", "PROMPT_OCR_NORMALISATION=false"]) == 0
     )
     out = capsys.readouterr().out
-    assert "-NEVER select a country name" in out
-    assert "+Select a geographic, ethnic or dynastic term only when" in out
-    # nothing else moved
     changed = [
         ln for ln in out.splitlines() if ln[:1] in "+-" and not ln.startswith(("+++", "---"))
     ]
-    assert len(changed) == 2
+    assert changed and all(ln.startswith("-") for ln in changed)
+    assert any("normalize obvious OCR artifacts" in ln for ln in changed)
 
 
 def test_diff_of_two_identical_settings_says_so(capsys):
@@ -403,8 +409,8 @@ def test_the_prompt_examples_agree_with_the_output_template():
 
 
 def test_the_metatext_example_shows_empty_keyword_arrays():
-    """A rule the pipeline also enforces in code (llm_utils blanks them). The example
-    must not contradict it, or the model is being shown one thing and corrected after."""
+    """A rule the pipeline also enforces in code (llm_client_shared.answer_dump blanks them). The
+    example must not contradict it, or the model is being shown one thing and corrected after."""
     _, footer = pt.render({})
     block = footer.split("Correct output:\n")[2]
     obj = json.loads(block[block.index("{") : block.index("}") + 1])
@@ -413,11 +419,11 @@ def test_the_metatext_example_shows_empty_keyword_arrays():
     assert obj["extracted_keywords_en"] == []
 
 
-# ── the vocabulary half (shared with llm_run.build_system_prompt) ────────────────
+# ── the vocabulary half (shared with llm_client_shared.build_system_prompt) ──────
 #
-# `vocabulary_terms` and `vocabulary_block` were lifted verbatim out of
-# `llm_run.build_system_prompt` so that `--full` renders the prompt the pipeline
-# actually sends. The risk that creates is a silent transcription error: the extraction
+# `vocabulary_terms` and `vocabulary_block` were lifted verbatim out of the GPU path's
+# `llm_run.build_system_prompt` (now on the `research` branch) so that `--full` renders
+# the prompt the pipeline actually sends. The risk that creates is a silent transcription error: the extraction
 # would still run, still look plausible, and quietly render a different prompt than the
 # one under test elsewhere. `_reference_terms` / `_reference_block` below are the
 # pre-extraction code, kept as the independent second opinion, and the first test asserts
@@ -479,28 +485,6 @@ def _shipped_vocab():
     if not VOCAB_FILE.exists():
         pytest.skip("union_nested.json not built")
     return json.loads(VOCAB_FILE.read_text(encoding="utf-8"))
-
-
-def test_llm_run_renders_the_vocabulary_through_the_shared_functions():
-    """The extraction is only worth anything while `llm_run` is the *caller*.
-
-    It was published with `prompt_template` holding the functions and `llm_run` still
-    holding a copy of the loop — at which point `--full` and `prompts/prompt_full.txt`
-    claim to be the prompt the pipeline sends while nothing makes that true. That state
-    passes every other test in this file, so it gets its own: read the source, since
-    `llm_run` cannot be imported here (it pulls in torch, transformers and pysqlite3).
-    """
-    src = (REPO_ROOT / "llm_run.py").read_text(encoding="utf-8")
-
-    assert "prompt_template.vocabulary_terms(" in src
-    assert "prompt_template.vocabulary_block(" in src
-
-    # the two lines that only exist in a second copy of the renderer
-    for reimplementation in ("groups.setdefault(key, []).append(", "raw_terms: List[dict] = []"):
-        assert reimplementation not in src, (
-            f"llm_run.py re-implements the vocabulary renderer ({reimplementation!r}) — "
-            "prompt_template must stay the single definition"
-        )
 
 
 def test_the_extracted_renderer_reproduces_the_reference_implementation_byte_for_byte():
@@ -594,10 +578,10 @@ def test_render_full_respects_the_prompt_flags():
     """The instruction half of --full is the configured one — otherwise a reviewer would
     read a prompt nobody sends."""
     _shipped_vocab()
-    strict = pt.render_full({"PROMPT_GEO_GUARDRAIL": "strict"})
-    off = pt.render_full({"PROMPT_GEO_GUARDRAIL": "off"})
-    assert "NEVER select a country name" in strict
-    assert "NEVER select a country name" not in off
+    on = pt.render_full({})
+    off = pt.render_full({"PROMPT_OCR_NORMALISATION": "false"})
+    assert "normalize obvious OCR artifacts" in on
+    assert "normalize obvious OCR artifacts" not in off
 
 
 def test_render_full_says_how_to_fix_a_missing_vocabulary(tmp_path):
@@ -615,127 +599,35 @@ def test_full_cli_prints_the_whole_prompt(capsys):
     assert out.rstrip().endswith("}"), "the examples footer must be the last thing printed"
 
 
-# ── vocabulary grouping (M2's open half: does the layout matter?) ────────────────
+# ── the vocabulary layout (facet and sub-group, M2) ──────────────────────────────
 
 
 def test_the_shipped_grouping_is_the_prompt_that_was_always_sent():
-    """`facet_sub` must be byte-identical to the layout the pipeline used before the flag
-    existed, or every earlier run becomes incomparable with every later one."""
+    """The layout must be byte-identical to the one the pipeline has always used, or every
+    earlier run becomes incomparable with every later one."""
     vocab = _shipped_vocab()
     terms = pt.vocabulary_terms(vocab, pt.themes_withheld())
-    assert pt.vocabulary_block(terms, "facet_sub") == _reference_block(terms)
-    assert pt.vocabulary_block(terms) == _reference_block(terms), "the default must be facet_sub"
+    assert pt.vocabulary_block(terms) == _reference_block(terms)
 
 
-def _bullets(terms, grouping):
-    return [
-        line[2:]
-        for line in pt.vocabulary_block(terms, grouping).splitlines()
-        if line.startswith("- ")
-    ]
-
-
-@pytest.mark.parametrize("grouping", pt.GROUPING_MODES)
-def test_every_grouping_offers_exactly_the_same_terms(grouping):
-    """The point of the ablation: the vocabulary on offer must not move with the layout,
-    or a score difference would be measuring which terms were available instead."""
-    vocab = _shipped_vocab()
-    terms = pt.vocabulary_terms(vocab, pt.themes_withheld())
-    want = [f"{t['cs']} ({t['en']})" for t in terms]
-    assert sorted(_bullets(terms, grouping)) == sorted(want)
-
-
-def test_only_the_sub_branch_layout_reorders_terms_and_only_inside_a_facet():
-    """The ablation's design, asserted rather than assumed. `facet` and `flat` keep the
-    term order, so comparing them isolates the headers; `facet_sub` makes a facet's
-    sub-groups contiguous, so comparing it against `facet` measures the source's second
-    level. Neither ever moves a term across a facet boundary."""
-    vocab = _shipped_vocab()
-    terms = pt.vocabulary_terms(vocab, pt.themes_withheld())
-    want = [f"{t['cs']} ({t['en']})" for t in terms]
-
-    assert _bullets(terms, "flat") == want
-    assert _bullets(terms, "facet") == want
-
-    grouped = _bullets(terms, "facet_sub")
-    assert grouped != want, "the shipped layout does reorder — the contrast is real"
-
-    by_facet: dict = {}
-    for t in terms:
-        by_facet.setdefault(t["theme"], []).append(f"{t['cs']} ({t['en']})")
-    cut = 0
-    for facet, members in by_facet.items():
-        segment = grouped[cut : cut + len(members)]
-        cut += len(members)
-        assert sorted(segment) == sorted(members), f"{facet} leaked across a boundary"
-
-
-def test_each_grouping_mode_emits_the_headers_it_promises():
-    vocab = _shipped_vocab()
-    terms = pt.vocabulary_terms(vocab, pt.themes_withheld())
-    rendered = {g: pt.vocabulary_block(terms, g) for g in pt.GROUPING_MODES}
-
-    assert "--- Chronology / geologická doba ---" in rendered["facet_sub"]
-    assert "--- Chronology ---" in rendered["facet"]
-    headers = [
-        line.strip("- ").strip()
-        for line in rendered["facet"].splitlines()
-        if line.startswith("---")
-    ]
-    assert "Chronology / geologická doba" not in headers, "facet mode must drop the sub level"
-    assert headers == list(dict.fromkeys(t["theme"] for t in terms))
-    assert "---" not in rendered["flat"]
-
-    # each step down removes structure and nothing else
-    assert len(rendered["facet_sub"]) > len(rendered["facet"]) > len(rendered["flat"])
-
-
-def test_group_titles_reports_what_each_layout_would_emit():
+def test_group_titles_reports_the_headers_the_block_emits():
     terms = [
         {"theme": "Feature", "sub": "objekt", "cs": "a", "en": "a"},
         {"theme": "Feature", "sub": "areál", "cs": "b", "en": "b"},
         {"theme": "Artefact", "sub": "", "cs": "c", "en": "c"},
     ]
-    assert pt.group_titles(terms, "facet_sub") == [
-        "Feature / objekt",
-        "Feature / areál",
-        "Artefact",
-    ]
-    assert pt.group_titles(terms, "facet") == ["Feature", "Artefact"]
-    assert pt.group_titles(terms, "flat") == []
+    assert pt.group_titles(terms) == ["Feature / objekt", "Feature / areál", "Artefact"]
 
 
-def test_an_unknown_grouping_is_refused_rather_than_defaulted():
-    """A typo must not quietly render the shipped layout — an ablation would then report
-    a difference nobody applied."""
-    with pytest.raises(pt.TemplateError, match="PROMPT_VOCAB_GROUPING"):
-        pt.resolve_grouping({"PROMPT_VOCAB_GROUPING": "facets"})
-    with pytest.raises(pt.TemplateError, match="unknown grouping"):
-        pt.vocabulary_block([], "facets")
-
-
-def test_the_shipped_config_selects_the_shipped_grouping():
+def test_the_shipped_config_leaves_the_decided_values_to_the_code():
     config = pt.load_run_config(REPO_ROOT / "llm_config.txt")
-    assert pt.GROUPING_FLAG in config, "llm_config.txt must state the grouping explicitly"
-    assert pt.resolve_grouping(config) == pt.DEFAULT_GROUPING
+    assert pt.GROUPING_FLAG not in config and pt.GEO_GUARDRAIL_FLAG not in config
 
 
-def test_render_full_and_the_banner_honour_the_grouping():
+def test_render_full_and_the_banner_show_the_layout():
     _shipped_vocab()
     assert "--- Chronology / geologická doba ---" in pt.render_full({})
-    assert (
-        "---"
-        not in pt.render_full({"PROMPT_VOCAB_GROUPING": "flat"}).split("THEMATIC VOCABULARY:")[1]
-    )
-    assert "vocabulary grouping: flat" in pt.describe({"PROMPT_VOCAB_GROUPING": "flat"})
-
-
-def test_llm_run_renders_with_the_configured_grouping():
-    """Same reasoning as the shared-renderer pin: the flag is only real if the pipeline
-    reads it, and llm_run cannot be imported here."""
-    src = (REPO_ROOT / "llm_run.py").read_text(encoding="utf-8")
-    assert "prompt_template.resolve_grouping(" in src
-    assert "prompt_template.vocabulary_block(term_list, grouping)" in src
+    assert "geo guardrail: preference, vocabulary grouping: facet_sub" in pt.describe({})
 
 
 # ── the committed prompt sheets ─────────────────────────────────────────────────
@@ -775,13 +667,12 @@ def test_write_is_idempotent_and_reports_only_what_it_changed(tmp_path):
 def test_the_sheets_follow_the_flags_they_document(tmp_path):
     """A sheet generated under different flags must differ — otherwise `--check` would
     pass against a configuration the sheets do not describe."""
-    strict = pt.sheet_contents({"PROMPT_GEO_GUARDRAIL": "strict"})
-    flat = pt.sheet_contents({"PROMPT_VOCAB_GROUPING": "flat"})
+    without = pt.sheet_contents({"PROMPT_EXAMPLES": "false"})
     shipped = pt.sheet_contents(pt.load_run_config(REPO_ROOT / "llm_config.txt"))
 
-    assert strict["prompt_preview.txt"] != shipped["prompt_preview.txt"]
-    assert flat["prompt_full.txt"] != shipped["prompt_full.txt"]
-    assert "vocabulary grouping: flat" in flat["prompt_blocks.txt"]
+    assert without["prompt_preview.txt"] != shipped["prompt_preview.txt"]
+    assert without["prompt_full.txt"] != shipped["prompt_full.txt"]
+    assert "[off] examples" in without["prompt_blocks.txt"]
 
 
 def test_the_sheets_are_exactly_what_the_cli_prints(capsys):

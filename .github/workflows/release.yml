@@ -30,8 +30,7 @@
 # purpose and nothing may be pushed or released.
 #
 # On the tag push this file alone runs: version-guard and image, then the release. The images
-# are ghcr.io/ufal/atrium-keyword-extract (batch) and -api, tagged <version without the `v`>; the research `llm`
-# target is built locally only (atrium-project#67 R7).
+# are ghcr.io/ufal/atrium-keyword-extract (batch) and -api, tagged <version without the `v`>.
 
 name: Release
 
@@ -121,8 +120,6 @@ jobs:
       hf-model-cache: false
       # base  -> ghcr.io/ufal/atrium-keyword-extract       (batch CLI, keywords.py)
       # api   -> ghcr.io/ufal/atrium-keyword-extract-api   (python -m service.api, $PORT)
-      # The `llm` target (the research LLM batch, GPU) is not built here and never published: compose
-      # builds it locally (`kw-llm`), and llm-image.yml checks that it still builds, on dispatch.
       # Targets are passed through verbatim since the template fix — "base"
       # now genuinely builds the `AS base` stage, not the last one.
       build-targets: '["base", "api"]'

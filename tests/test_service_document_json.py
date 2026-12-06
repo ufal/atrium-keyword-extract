@@ -199,7 +199,7 @@ def test_the_model_is_sent_the_configured_prompt_and_one_marked_line_in_its_cont
     _post(kind="controlled")
     system, user = controlled.chat.calls[0]
     assert system["content"] == controlled.engine["prompt"]
-    # llm_config.txt's PROMPT_GEO_GUARDRAIL=preference: the relaxed wording, not the strict one.
+    # The decided geographic guardrail: the relaxed wording, not the strict one.
     assert "Select a geographic, ethnic or dynastic term only when" in system["content"]
     assert "NEVER select a country name" not in system["content"]
     assert "THEMATIC VOCABULARY" in system["content"]

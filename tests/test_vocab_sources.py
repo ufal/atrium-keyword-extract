@@ -437,7 +437,7 @@ def test_qualifier_override_pulls_a_record_into_its_own_bracketed_entry():
 
 def test_qualifier_override_alone_in_its_group_still_gets_bracketed():
     """A flagged record with no competing bare entry still needs bare_cs set, so the
-    output-side stripping step (llm_run.main) can find it."""
+    output-side stripping step (llm_client_shared.attach_category_ids) can find it."""
     only = vs.VocabRecord(
         cs="zámek", en="châteaux", source="teater", source_id="1439", broader=("1267",)
     )

@@ -134,18 +134,19 @@ vocabulary's terms, so it cannot invent one. A line gets up to `TERMS_PER_LINE` 
 | `extracted_keywords_en`   | their English translations, in the same order                                                                                                                                                                                                                                                             |
 | `confidence_score`        | the model's confidence in `teater_category`, 0–1                                                                                                                                                                                                                                                          |
 
-The prompt is the research GPU path's (`llm_run.py`): `prompts/system_prompt.txt` with the blocks the
-`PROMPT_*` flags of `llm_config.txt` select, then the vocabulary in the `PROMPT_VOCAB_GROUPING` layout,
-then the examples. `python3 prompt_template.py --preview` prints it, and `prompts/RUNBOOK.md` explains
+The prompt is the batch clients' too: `prompts/system_prompt.txt` with the blocks the `PROMPT_*` flags
+of `llm_config.txt` select, then the vocabulary under facet and sub-group headers, then the examples. `python3 prompt_template.py --preview` prints it, and `prompts/RUNBOOK.md` explains
 every block and flag. The vocabulary is `data_samples/vocab/union_nested.json` (4711 terms, built by
-`vocab_build.py`; `data_samples/vocab/RUNBOOK.md`). A service whose configured guardrail wording
-contradicts the vocabulary (`PROMPT_GEO_GUARDRAIL` against `taxonomy_config.json`'s `geo_guardrail`)
-does not start the controlled kind, and `/info` `controlled.detail` says why.
+`vocab_build.py`; `data_samples/vocab/RUNBOOK.md`). A service whose template's guardrail wording
+contradicts the vocabulary (against `taxonomy_config.json`'s `geo_guardrail`), or whose config asks
+for a guardrail wording or a layout the template no longer has (`PROMPT_GEO_GUARDRAIL`,
+`PROMPT_VOCAB_GROUPING`; their alternatives are on the `research` branch), does not start the
+controlled kind, and `/info` `controlled.detail` says why.
 
 A category given as one half of a composite term (`jímka` of `jáma odpadní/jímka`) is recorded as that term
 when `data_samples/vocab/composite_halves.csv` accepts the half (`ACCEPT_COMPOSITE_HALVES`,
-`COMPOSITE_HALVES_PATH` in `llm_config.txt`; the sheet is `vocab_review.py --composite-halves`, reviewed per
-row). With the switch on and no sheet at the path, the controlled kind does not start, and
+`COMPOSITE_HALVES_PATH` in `llm_config.txt`; the sheet comes from `vocab_review.py --composite-halves` on
+the `research` branch, reviewed per row). With the switch on and no sheet at the path, the controlled kind does not start, and
 `/info` `controlled.detail` names the fix. `/info` `controlled.prompt` reports `blocks`, the prompt blocks in
 force, `composite_halves`, how many halves are accepted, and `terms_per_line`.
 
@@ -278,13 +279,14 @@ result:
 - **Forced labels.** The enum keeps `teater_category` inside the vocabulary, not on topic. A model that
   starts a word that is no term is finished as a term sharing its start: `zvonice` (a bell tower) for
   Bell Beaker vessels, `Pentelikon` (a mountain) for *peníz* (a coin). The prompt rules and the accepted composite
-  halves reduce it. In the third round of research runs (`data_samples/KW_PER_DOC_LLM_R3_*`), Qwen3.8-27B had none
+  halves reduce it. In the third round of research runs (`data_samples/KW_PER_DOC_LLM_R3_*` on the
+  [`research` branch](https://github.com/ufal/atrium-keyword-extract/tree/research/data_samples)), Qwen3.8-27B had none
   left, while the Qwen3.6 models still gave `zvonice` and `prahory`. With OpenRouter and Ollama the reply is checked
   after it arrives, so only a provider that decodes under the schema can be forced.
 - **`confidence_score` is not calibrated.** Most lines get one of two values (0.95, 0.85): do not rank or
   filter on it.
 - **Research output.** No category has been checked against a reviewed answer yet
-  (`data_samples/vocab/gold_workbook.csv` has no `gold_category`). Treat the categories as suggestions
+  (the gold workbook on the `research` branch has no `gold_category`). Treat the categories as suggestions
   ([atrium-keyword-extract#2](https://github.com/ufal/atrium-keyword-extract/issues/2)).
 - **The KeyBERT model is fetched at startup** into `HF_HOME`, not shipped in the image: see
   [Configuration](#configuration-environment). Until it is loaded the service answers nothing, so a slow first

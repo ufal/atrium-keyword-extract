@@ -84,7 +84,7 @@ KeyBERT (the default), YAKE, or KER, the legacy method, which counts lemmas. Eve
 and rank, and scores compare only within a method. The controlled kind sends each line to a language model, with a
 prompt that carries the whole vocabulary. The model's answer is constrained to the vocabulary's 4,711 terms. A line
 gets up to three terms (`TERMS_PER_LINE`, at most five), the most relevant first, each written with its AMČR and
-TEATER ids. The details, and the batch and research paths:
+TEATER ids. The details, and the batch path:
 [docs/how-it-works.md](docs/how-it-works.md).
 
 ## Where it fits in ATRIUM
@@ -107,8 +107,8 @@ ATRIUM](https://marketplace.sshopencloud.eu/tool-or-service/j9fqxo).
 - **A constrained answer stays in the vocabulary, not on topic.** A model can be forced onto an unrelated term that
   shares the start of the word it began. A valid category can still be wrong
   ([Known limits](service/README.md#known-limits)).
-- **The prompt is large:** about 40,000 tokens by the service's estimate (4 characters a token), about 58,000 by the
-  research path's (3.35). A model served with a smaller window sees only part of the vocabulary, and the paradata
+- **The prompt is large:** about 40,000 tokens by the service's estimate (4 characters a token), about 58,000 by a
+  model's own tokenizer (Qwen3.6). A model served with a smaller window sees only part of the vocabulary, and the paradata
   record it as `sampled`, with how many terms were left out
   ([Limits](service/README.md#limits)).
 - **No partial result from the service.** A line the model could not answer, a reply cut at `LLM_MAX_NEW_TOKENS` or
@@ -117,26 +117,24 @@ ATRIUM](https://marketplace.sshopencloud.eu/tool-or-service/j9fqxo).
   ([the command line and the service](docs/usage.md#the-command-line-and-the-service)).
 - **YAKE is AGPL-3.0.** A run that uses it lists YAKE among its components, with YAKE's own licence
   ([licences](docs/reference/licences.md)).
-- **The research path needs a GPU.** `llm_run.py` runs a model on local weights; the service needs neither a GPU nor
-  weights ([usage](docs/usage.md#run-the-controlled-kind-from-the-command-line)).
 
 ## Documentation
 
-| For                                    | To                                                | Read                                                           |
-|----------------------------------------|---------------------------------------------------|----------------------------------------------------------------|
-| using it                               | set it up, run the batch CLI, use the images      | [docs/usage.md](docs/usage.md)                                 |
-|                                        | understand the two kinds and the vocabulary       | [docs/how-it-works.md](docs/how-it-works.md)                   |
-|                                        | read the batch CLI's outputs and scores           | [docs/reference/outputs.md](docs/reference/outputs.md)         |
-|                                        | see the licences of a run                         | [docs/reference/licences.md](docs/reference/licences.md)       |
-| judging the results                    | see what has been measured (nothing yet)          | [ATRIUM status](https://ufal.github.io/atrium-project/status/) |
-|                                        | see the samples and their licences                | [data_samples/README.md](data_samples/README.md)               |
-| running the service                    | deploy and operate it, read its errors and limits | [service/README.md](service/README.md)                         |
-|                                        | see the API contract                              | [service/openapi.json](service/openapi.json)                   |
-| curating the vocabulary and the prompt | build or review the vocabulary                    | [data_samples/vocab/RUNBOOK.md](data_samples/vocab/RUNBOOK.md) |
-|                                        | change the controlled kind's prompt               | [prompts/RUNBOOK.md](prompts/RUNBOOK.md)                       |
-| changing the code                      | set up, test, find the layout and the history     | [docs/development.md](docs/development.md)                     |
-|                                        | find the parked decision-model tools              | [docs/reference/parked.md](docs/reference/parked.md)           |
-|                                        | follow the conventions, release                   | [CONTRIBUTING.md](CONTRIBUTING.md)                             |
+| For                                    | To                                                | Read                                                                                  |
+|----------------------------------------|---------------------------------------------------|---------------------------------------------------------------------------------------|
+| using it                               | set it up, run the batch CLI, use the images      | [docs/usage.md](docs/usage.md)                                                        |
+|                                        | understand the two kinds and the vocabulary       | [docs/how-it-works.md](docs/how-it-works.md)                                          |
+|                                        | read the batch CLI's outputs and scores           | [docs/reference/outputs.md](docs/reference/outputs.md)                                |
+|                                        | see the licences of a run                         | [docs/reference/licences.md](docs/reference/licences.md)                              |
+| judging the results                    | see what has been measured (nothing yet)          | [ATRIUM status](https://ufal.github.io/atrium-project/status/)                        |
+|                                        | see the samples and their licences                | [data_samples/README.md](data_samples/README.md)                                      |
+| running the service                    | deploy and operate it, read its errors and limits | [service/README.md](service/README.md)                                                |
+|                                        | see the API contract                              | [service/openapi.json](service/openapi.json)                                          |
+| curating the vocabulary and the prompt | build or review the vocabulary                    | [data_samples/vocab/RUNBOOK.md](data_samples/vocab/RUNBOOK.md)                        |
+|                                        | change the controlled kind's prompt               | [prompts/RUNBOOK.md](prompts/RUNBOOK.md)                                              |
+| changing the code                      | set up, test, find the layout and the history     | [docs/development.md](docs/development.md)                                            |
+|                                        | find the experiments and research tools           | [the `research` branch](https://github.com/ufal/atrium-keyword-extract/tree/research) |
+|                                        | follow the conventions, release                   | [CONTRIBUTING.md](CONTRIBUTING.md)                                                    |
 
 Terms used across the tools are explained in the [ATRIUM glossary](https://ufal.github.io/atrium-project/glossary/).
 The documentation follows the ATRIUM
