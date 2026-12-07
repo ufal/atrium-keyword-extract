@@ -1226,6 +1226,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         raise
     finally:
         if Path(args.output_file).is_file():
+            # Sorted before it is recorded, so the paradata name the table as it is stored.
+            # With several workers the rows arrive in any order; the sort came after its SHA-512.
+            print("--- Sorting master results … ---")
+            _sort_csv_file(args.output_file)
             _logger.add_output_files(args.output_file)
         _note_keybert_limits(_logger, limit_counts)
         if failures and _logger.action_status != FAILED:
@@ -1233,8 +1237,6 @@ def main(argv: Optional[List[str]] = None) -> int:
             _logger.fail(f"{len(failures)} of {len(all_files)} document(s) failed")
         _logger.finalize(input_total=len(all_files))
 
-    print("--- Sorting master results … ---")
-    _sort_csv_file(args.output_file)
     print(
         f"--- Done. {processed_count}/{len(all_files)} documents processed. Output: {args.output_file} ---"
     )
