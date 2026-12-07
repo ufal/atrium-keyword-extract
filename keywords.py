@@ -730,7 +730,7 @@ def _write_rows(out_csv: Path, header: List[str], rows: list) -> None:
     """Write one keywords table. One that cannot be written raises ``OSError``: the document fails
     (D13). It used to print a warning, and the document counted as processed without its table."""
     with open(out_csv, "w", encoding="utf-8", newline="") as fh:
-        writer = csv.writer(fh)
+        writer = csv.writer(fh, lineterminator="\n")
         writer.writerow(header)
         writer.writerows(rows)
 
@@ -887,7 +887,7 @@ def _write_csv_row(output_file: str, doc_id: str, keywords: Keywords, num_keywor
         else:
             row.extend(["", ""])
     with open(output_file, "a", encoding="utf-8", newline="") as fh:
-        csv.writer(fh).writerow(row)
+        csv.writer(fh, lineterminator="\n").writerow(row)
 
 
 def _sort_csv_file(file_path: str) -> None:
@@ -924,7 +924,7 @@ def _sort_csv_file(file_path: str) -> None:
             header = next(reader)
             rows = sorted(reader, key=lambda r: r[0])
         with open(file_path, "w", encoding="utf-8", newline="") as fh:
-            w = csv.writer(fh)
+            w = csv.writer(fh, lineterminator="\n")
             w.writerow(header)
             w.writerows(rows)
     except Exception as exc:
@@ -1072,7 +1072,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     for i in range(1, args.num_keywords + 1):
         header.extend([f"kw-{i}", f"score-{i}"])
     with open(args.output_file, "w", encoding="utf-8", newline="") as fh:
-        csv.writer(fh).writerow(header)
+        csv.writer(fh, lineterminator="\n").writerow(header)
 
     def _head(p: Path) -> bytes:
         return p.read_bytes()[:4096] if p.suffix.lower() == ".xml" else b""
