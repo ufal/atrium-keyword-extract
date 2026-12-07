@@ -11,6 +11,7 @@
 | `DOC_LINE_CATEG/`                                  | ocr-postprocess's line tables of the same documents (`<doc>.csv`), read as plain text                                         |
 | `KW_PER_DOC_Y/`, `KW_PER_DOC_KB/`, `KW_PER_DOC_L/` | statistical keywords per document with YAKE, KeyBERT and the legacy method                                                    |
 | `keywords_summary_y.csv`, `_kb.csv`, `_l.csv`      | the same keywords, one row per document                                                                                       |
+| `paradata/`                                        | the paradata 3.0 files of the three runs over `UDP/` that made these keyword tables, one per method                           |
 | `taxonomy_config.json`, `taxonomy_overrides.json`  | how the vocabulary is nested into a tree                                                                                      |
 | `vocab/`                                           | the AMČR and TEATER vocabularies (flat lists, nested trees, SKOS) and the build's audits ([RUNBOOK](vocab/RUNBOOK.md))        |
 
