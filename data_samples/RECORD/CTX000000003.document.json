@@ -22,7 +22,7 @@
         "height": 2339.0,
         "unit": "px"
       },
-      "quality_score": 0.9048,
+      "quality_score": 0.9013,
       "quality_band": "Clear",
       "category": "TEXT_P",
       "category_confidence": 1.0,
@@ -47,8 +47,8 @@
         280.0
       ],
       "categ": "Clear",
-      "quality_score": 0.9048,
-      "lang": "slk_Latn",
+      "quality_score": 0.9013,
+      "lang": "sk",
       "lemma": "náčrt",
       "upos": "NOUN",
       "feats": "Animacy=Inan|Case=Nom|Gender=Masc|Number=Sing",
@@ -80,10 +80,10 @@
       "total": 1,
       "empty": 0,
       "scored": 1,
-      "mean": 0.9048,
-      "median": 0.9048,
-      "min": 0.9048,
-      "max": 0.9048
+      "mean": 0.9013,
+      "median": 0.9013,
+      "min": 0.9013,
+      "max": 0.9013
     },
     "lines": {
       "total": 2,
