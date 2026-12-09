@@ -48,10 +48,12 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 
 from .atrium_service import (
+    JOB_PART_DESCRIPTION,
     AtriumDocument,
     AtriumHTTPError,
     CreateAction,
     InfoBase,
+    JobCrate,
     LimitNote,
     ServiceState,
     add_cors,
@@ -63,7 +65,9 @@ from .atrium_service import (
     busy,
     check_body_size,
     error_responses,
+    job_with_action,
     operation_id,
+    parse_job_part,
     parse_record_part,
     read_tool_version,
     read_upload_bounded,
@@ -335,6 +339,13 @@ class ExtractResponse(BaseModel):
     paradata: Optional[CreateAction] = Field(
         description="The call's provenance: its Process Run Crate `CreateAction` (atrium-project#71)."
     )
+    paradata_job: Optional[JobCrate] = Field(
+        None,
+        description=(
+            "Only when the request sent `paradata_job`: the document's job crate with this call's run added to "
+            "keyword-extract's block; every other block is as it was sent (atrium-project#84). Pass it on."
+        ),
+    )
     limits_applied: List[LimitNote] = Field(
         description="Every limit that shaped the result without refusing it."
     )
@@ -448,6 +459,7 @@ class ExtractTextRequest(BaseModel):
         description="How many keywords to return; at most `max_keywords`.",
     )
     lang: Lang = "cs"
+    paradata_job: Optional[Dict[str, Any]] = Field(None, description=JOB_PART_DESCRIPTION)
 
 
 class _Slots:
@@ -881,11 +893,13 @@ async def _run(
     sent: List[tuple],
     record: Optional[Dict[str, Any]] = None,
     record_bytes: Optional[bytes] = None,
+    job: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """The extraction of one request: the slot, the work, the response.
 
     ``record``/``record_bytes``: the record sent to ``/extract_keywords``, which the controlled kind
-    returns with its block; ``None`` for a text.
+    returns with its block; ``None`` for a text. ``job``: the document's job crate the request sent,
+    returned with this call's run in keyword-extract's block (atrium-project#84).
     """
     statistical = kind in ("statistical", "both")
     controlled = kind in ("controlled", "both")
@@ -1016,6 +1030,9 @@ async def _run(
         response["enrichment"] = enrichment
     if written is not None:
         response.update(written)
+    action = _paradata(pd)
+    if job is not None:
+        response["paradata_job"] = job_with_action(job, action)
     return {
         "doc_id": doc_id,
         "kind": kind,
@@ -1026,7 +1043,7 @@ async def _run(
         "kinds": kinds,
         "words": doc.words,
         **response,
-        "paradata": _paradata(pd),
+        "paradata": action,
         "limits_applied": pd.limits_applied,
     }
 
@@ -1070,7 +1087,8 @@ attach_health(app, state=_state)
 #: The statuses a call refuses or fails with (§4.4), beyond the app-wide 422/500. 501: the controlled
 #: kind, alone or with `both`, in a deployment without an LLM backend; 502: a call to that backend
 #: failed (D13).
-_EXTRACT_ERRORS = (413, 429, 501, 502)
+# 409: a `paradata_job` re-run refused under ATRIUM_PARADATA_JOB_ON_RERUN=fail (atrium-project#84 Q23).
+_EXTRACT_ERRORS = (409, 413, 429, 501, 502)
 
 _RECORD_HELP = (
     "The ATRIUM document record, after nlp-enrich: its `lines[].text` are read per page (lines categorised "
@@ -1121,7 +1139,18 @@ async def extract_keywords(
         True,
         description="Also extract per page, from the record's `lines[].page` or the file's pages.",
     ),
+    paradata_job: UploadFile = File(  # noqa: B008
+        None,
+        description=JOB_PART_DESCRIPTION,
+        json_schema_extra={"contentMediaType": "application/json"},
+    ),
 ):
+    # The job crate first: one that is not a job crate is refused before any work (atrium-project#84).
+    job = (
+        parse_job_part(await read_upload_bounded(paradata_job, MAX_UPLOAD.get(), "paradata_job"))
+        if paradata_job is not None
+        else None
+    )
     data: Optional[bytes] = None
     record: Optional[Dict[str, Any]] = None
     if document_json is not None:
@@ -1159,6 +1188,7 @@ async def extract_keywords(
         sent,
         record=record,
         record_bytes=data if record is not None else None,
+        job=job,
     )
 
 
@@ -1177,13 +1207,22 @@ async def extract_keywords_text(payload: ExtractTextRequest, request: Request):
     """
     # The body is bounded like an upload (atrium-project#53).
     await check_body_size(request, MAX_UPLOAD.get(), "Request body")
+    job = parse_job_part(payload.paradata_job)
     chosen = payload.method or DEFAULT_KW_METHOD
     _validate(payload.kind, chosen, payload.num_keywords)
     doc = _doc_from_text(payload.text)
     _check_size(doc)
     sent = [(ORIGINAL_DISTRIBUTION, payload.text.encode("utf-8"), "text/plain")]
     return await _run(
-        doc, payload.doc_id, payload.kind, chosen, payload.num_keywords, payload.lang, False, sent
+        doc,
+        payload.doc_id,
+        payload.kind,
+        chosen,
+        payload.num_keywords,
+        payload.lang,
+        False,
+        sent,
+        job=job,
     )
 
 
