@@ -1087,7 +1087,8 @@ attach_health(app, state=_state)
 #: The statuses a call refuses or fails with (§4.4), beyond the app-wide 422/500. 501: the controlled
 #: kind, alone or with `both`, in a deployment without an LLM backend; 502: a call to that backend
 #: failed (D13).
-_EXTRACT_ERRORS = (413, 429, 501, 502)
+# 409: a `paradata_job` re-run refused under ATRIUM_PARADATA_JOB_ON_RERUN=fail (atrium-project#84 Q23).
+_EXTRACT_ERRORS = (409, 413, 429, 501, 502)
 
 _RECORD_HELP = (
     "The ATRIUM document record, after nlp-enrich: its `lines[].text` are read per page (lines categorised "
