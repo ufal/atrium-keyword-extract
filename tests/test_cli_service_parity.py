@@ -290,6 +290,19 @@ def test_nothing_sent_is_a_422():
     assert client.post("/extract_keywords", data={"kind": "statistical"}).status_code == 422
 
 
+def test_the_record_read_is_named_once_on_the_cli(cli_out):
+    """atrium-project#84: a record input is the distribution `atrium/document-json`, named once by its
+    SHA-512. It used to be named twice: as the file `CTX000000009.document.json` and, again, as the
+    baseline the record writer opened."""
+    import hashlib
+
+    (written,) = list((cli_out / "paradata").glob("*.json"))
+    inputs = json.loads(written.read_text(encoding="utf-8"))["inputs"]
+    digest = hashlib.sha512(json.dumps(RECORD, ensure_ascii=False).encode("utf-8")).hexdigest()
+    assert [e["name"] for e in inputs if e["sha512"] == digest] == ["atrium/document-json"]
+    assert not [e for e in inputs if e["name"].endswith(".document.json")]
+
+
 def test_paradata_is_keyword_extracts_own_file_on_the_cli(cli_out):
     (written,) = list((cli_out / "paradata").glob("*.json"))
     record = json.loads(written.read_text(encoding="utf-8"))

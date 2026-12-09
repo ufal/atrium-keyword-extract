@@ -870,7 +870,15 @@ def write_keywords_record(
             for page, found in result["pages"]
         ],
     }
-    return llm.write_document_record(stem, None, out_dir, keywords=block, logger=logger)
+    # The record read is named once, as the input (main), not again as the baseline it was copied to.
+    return llm.write_document_record(
+        stem,
+        None,
+        out_dir,
+        keywords=block,
+        logger=logger,
+        log_input=not llm.same_record(source, out_dir, stem),
+    )
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -1178,7 +1186,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                                 args.num_keywords,
                             )
                             processed_count += 1
-                            _logger.add_input_files(result["path"])
+                            # A record is named once, as `atrium/document-json` (atrium-project#84).
+                            import llm_client_shared as llm
+
+                            llm.add_document_input(_logger, result["path"])
                             _logger.add_output_files(
                                 *[
                                     p

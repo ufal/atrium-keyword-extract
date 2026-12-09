@@ -1587,6 +1587,30 @@ PROGRAM = "keyword-extract"
 RECORD_DISTRIBUTION = "atrium/document-json"
 
 
+def add_document_input(logger: Any, path: Any) -> bool:
+    """Name one document a command line read (atrium-project#84): a record (``*.document.json``) as
+    the distribution it is, ``atrium/document-json``, by SHA-512; any other file by its file name
+    and SHA-512 (``add_input_files``, decision 1). True for a record. A record used to be named
+    twice: once as a file and once as the record version read."""
+    path = Path(path)
+    if is_record_input(path):
+        logger.add_input(RECORD_DISTRIBUTION, path=str(path), media_type="application/json")
+        return True
+    logger.add_input_files(path)
+    return False
+
+
+def same_record(read: Any, record_dir: Any, doc_id: str) -> bool:
+    """Whether the document a run read is, byte for byte, the baseline :func:`write_document_record`
+    opens in ``record_dir`` for ``doc_id``: then that version is named once (``log_input=False``)."""
+    from atrium_document import FILE_SUFFIX
+
+    read, baseline = Path(read), Path(record_dir) / f"{doc_id}{FILE_SUFFIX}"
+    if not (is_record_input(read) and read.is_file() and baseline.is_file()):
+        return False
+    return read.resolve() == baseline.resolve() or read.read_bytes() == baseline.read_bytes()
+
+
 def write_document_record(
     doc_id: str,
     results: Optional[List[dict]],
