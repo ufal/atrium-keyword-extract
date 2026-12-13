@@ -4,7 +4,8 @@ keyword-extract suggests keywords for an archival document and each of its pages
 Statistical keywords are the words and phrases that best describe the text. Controlled keywords are terms from the
 keyword lists of the Czech archaeological database AMČR and from TEATER, a thesaurus of archaeological terms
 published by AIS CR, chosen for each line by a language model. Use it on documents whose text is already
-recognised. The controlled kind needs a language-model service and is research output.
+recognised. The controlled kind needs a language model, through a service (OpenRouter, Ollama) or on local weights
+with a GPU, and is research output.
 
 [Releases](https://github.com/ufal/atrium-keyword-extract/releases) · [MIT licence](LICENSE) ·
 [ATRIUM documentation](https://ufal.github.io/atrium-project/workflows/keyword-extract/)
@@ -14,7 +15,7 @@ recognised. The controlled kind needs a language-model service and is research o
 | Input                                                                                                       | Output                                                                                                                                                            |
 |-------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | the ATRIUM document record: its `lines[].text`, and each line's `lemma` and `upos`, which nlp-enrich writes | statistical keywords of the document and of each page; the record with its `keywords` block                                                                       |
-| the same record, with a language-model service configured                                                   | per line, up to three AMČR/TEATER terms with their ids, the most relevant first, the Czech and English keywords of the line, entity links; the `enrichment` block |
+| the same record, with a language-model service configured, or a model's weights on a GPU (`llm_run.py`)     | per line, up to three AMČR/TEATER terms with their ids, the most relevant first, the Czech and English keywords of the line, entity links; the `enrichment` block |
 | a plain text (`/extract_keywords_text`)                                                                     | its statistical keywords                                                                                                                                          |
 | nlp-enrich's CoNLL-U or TEITOK file, a line table (CSV), a `.txt` (both UTF-8)                              | the same statistical keywords, from the service (`file`) or the command line                                                                                      |
 | for the batch command line: a folder of any of the above                                                    | a summary CSV, one CSV per document and per page, the records ([outputs](docs/reference/outputs.md))                                                              |
@@ -28,7 +29,7 @@ with the same code (`kw_inputs.py`). What only one of them does, and why:
 
 **What you need:** Python 3.11 and a checkout, or Docker. For the KeyBERT method, network access to the Hugging Face
 Hub on the first start, to fetch its embedding model; YAKE needs none. For the controlled kind only, access to
-OpenRouter or to an Ollama server. No GPU.
+OpenRouter or to an Ollama server, or, for `llm_run.py`, a GPU node with the model's weights. No GPU otherwise.
 
 Extract the keywords of one sentence with YAKE, which needs no model. From a checkout, start the service in a second
 terminal; `DEFAULT_KW_METHOD=yake` keeps it from fetching KeyBERT's embedding model when it starts:
@@ -75,7 +76,10 @@ backend, `kind=controlled` and `kind=both` answer 501. Every option: [service/RE
 before 2.0.0-beta are described by the README at their tag.
 
 The batch command line, `keywords.py`, extracts the statistical keywords of a whole folder
-([usage](docs/usage.md#extract-keywords-from-a-folder)).
+([usage](docs/usage.md#extract-keywords-from-a-folder)). The controlled kind runs in batch too: through OpenRouter or
+Ollama (`openrouter_client.py`, `ollama_client.py`), or on a model's local weights on GPUs (`llm_run.py`, the `llm`
+image, built locally), each writing the record's `enrichment` block
+([usage](docs/usage.md#run-the-controlled-kind-from-the-command-line)).
 
 ## How it works
 
@@ -124,9 +128,10 @@ What left this tool's releases in 2.1.0-beta is on the
 [`research` branch](https://github.com/ufal/atrium-keyword-extract/tree/research), which has no CI, images or releases
 ([CONTRIBUTING](CONTRIBUTING.md#the-research-branch) says how it is kept in step):
 
-- **The GPU run on local weights:** [`llm_run.py`](https://github.com/ufal/atrium-keyword-extract/blob/research/llm_run.py), [`llm_utils.py`](https://github.com/ufal/atrium-keyword-extract/blob/research/llm_utils.py),
-  `requirements_llm.txt`, the Dockerfile's `llm` target with `llm-image.yml` and `gpu-inference.yml`, compose `kw-llm`,
-  and the 22 model runs in `data_samples/KW_PER_DOC_LLM_*`.
+- **The model comparison** of #2 made with `llm_run.py`: the 22 model runs in
+  [`data_samples/KW_PER_DOC_LLM_*`](https://github.com/ufal/atrium-keyword-extract/tree/research/data_samples), and
+  `gpu-inference.yml`, which waits for a GPU runner. The runner itself is back in the tool (atrium-project#77,
+  13 December): [usage](docs/usage.md#controlled-keywords-on-local-weights-gpu).
 - **The comparison of vocabularies of #2:** [`score_categories.py`](https://github.com/ufal/atrium-keyword-extract/blob/research/score_categories.py), `llm_run.py --vocab`,
   `vocab_review.py --dedup` and `dedup_candidates.csv`.
 - **The vocabulary review:** [`vocab_review.py`](https://github.com/ufal/atrium-keyword-extract/blob/research/vocab_review.py), [`corpus_review.py`](https://github.com/ufal/atrium-keyword-extract/blob/research/corpus_review.py), the

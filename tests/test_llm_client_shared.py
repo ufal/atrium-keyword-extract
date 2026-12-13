@@ -307,6 +307,23 @@ def test_build_schema_takes_either_case_of_the_first_letter():
         Model.model_validate(_line_reply("ARTEFAKT"))
 
 
+def test_the_local_runner_decodes_under_the_variants_too():
+    """``variants_in_enum=True`` (llm_run.py): the model's answer is constrained while it is
+    written, so a capital first letter must be a value it can finish, and it is recorded as the
+    label. The default, the service's and the clients', keeps the label enum alone."""
+
+    def _enum(model):
+        schema = model.model_json_schema()
+        (values,) = [d["enum"] for d in schema.get("$defs", {}).values() if "enum" in d]
+        return values
+
+    labels = ["artefakt", "Nerelevantní (meta-text)"]
+    assert "Artefakt" not in _enum(build_schema(labels))
+    local = build_schema(labels, variants_in_enum=True)
+    assert "Artefakt" in _enum(local)
+    assert local.model_validate(_line_reply("Artefakt")).category_name() == "artefakt"
+
+
 def test_build_schema_sends_one_enum_value_per_label():
     """The variants are accepted after the reply, not offered: the schema the service sends
     to OpenRouter and Ollama is the label enum, not twice its size."""

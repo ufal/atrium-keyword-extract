@@ -288,7 +288,8 @@ result:
   halves reduce it. In the third round of research runs (`data_samples/KW_PER_DOC_LLM_R3_*` on the
   [`research` branch](https://github.com/ufal/atrium-keyword-extract/tree/research/data_samples)), Qwen3.8-27B had none
   left, while the Qwen3.6 models still gave `zvonice` and `prahory`. With OpenRouter and Ollama the reply is checked
-  after it arrives, so only a provider that decodes under the schema can be forced.
+  after it arrives, so only a provider that decodes under the schema can be forced; `llm_run.py` always decodes
+  under it.
 - **`confidence_score` is not calibrated.** Most lines get one of two values (0.95, 0.85): do not rank or
   filter on it.
 - **Research output.** No category has been checked against a reviewed answer yet
@@ -345,7 +346,9 @@ loaded, the prompt rendered and the JSON schema built, and the backend's chat fu
 with `openrouter_client.py` or `ollama_client.py`, the clients the batch runs use). A request then makes one call per
 qualifying line, in the same slot as its statistical kind. Each call is bounded by `LLM_TIMEOUT` and retried
 `LLM_MAX_RETRIES` times, and a long record takes as many calls as it has lines. The image carries no model: the weights
-stay in the inference service.
+stay in the inference service. To run the controlled kind on a model's own weights, on GPUs, without an inference
+service, use the batch runner `llm_run.py` (the `llm` image, built locally): it sends the same prompt and writes the
+same `enrichment` block into the record ([usage](../docs/usage.md#controlled-keywords-on-local-weights-gpu)).
 
 ## Shutdown behaviour
 

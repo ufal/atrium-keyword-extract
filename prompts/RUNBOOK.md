@@ -9,13 +9,15 @@ list this prompt injects. Issue
 imports only the standard library, so every command below runs in a bare checkout — which
 is the point: a reviewer ruling on wording should be able to read the wording.
 
-**One prompt, two senders.** The two batch clients over an inference service
-(`openrouter_client.py`, `ollama_client.py`) and the service's controlled kind
-(`POST /extract_keywords`, `kind=controlled|both`) render this template under the same
-`llm_config.txt`, through `llm_client_shared.py`, which until 2026-10-07 carried a prompt
-literal of its own (llm-enrich's copy, without the M11/M12 guardrail, the flags, the ids or the
-qualifier stripping). A test holds its untruncated prompt byte-identical to `prompt_full.txt`.
-The GPU path that loaded a model's weights (`llm_run.py`) is on the `research` branch.
+**One prompt, three senders.** The two batch clients over an inference service
+(`openrouter_client.py`, `ollama_client.py`), the service's controlled kind
+(`POST /extract_keywords`, `kind=controlled|both`) and the runner on local weights (`llm_run.py`)
+render this template under the same `llm_config.txt`, through `llm_client_shared.py` and
+`prompt_template.py`. `llm_client_shared.py` until 2026-10-07 carried a prompt literal of its own
+(llm-enrich's copy, without the M11/M12 guardrail, the flags, the ids or the qualifier stripping).
+A test holds its untruncated prompt byte-identical to `prompt_full.txt`. `llm_run.py` measures the
+prompt with the model's own tokenizer instead of the 4-characters-a-token estimate, so where the
+window is small it may keep a different number of terms; its paradata say how many.
 
 ## What is in this directory
 

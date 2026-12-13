@@ -8,13 +8,15 @@ design. See the canonical test's module docstring for the full rationale.
 from __future__ import annotations
 
 # Read by shipped code but deliberately absent from .env.example, each with a reason: the batch
-# CLIs (keywords.py, the two batch clients) have their own settings (kw_config.txt, llm_config.txt),
-# distinct from the api image's HTTP entrypoint, and the prompt flags are keys of the config file,
-# not environment variables.
+# CLIs (keywords.py, the two batch clients, llm_run.py) have their own settings (kw_config.txt,
+# llm_config.txt), distinct from the api image's HTTP entrypoint, and the prompt flags are keys of
+# the config file, not environment variables.
 NOT_PUBLISHED: dict[str, str] = {
     "PARADATA_DIR": "read only by keywords.py, the batch CLI; not reachable from the service entrypoint",
-    "PROMPT_TEMPLATE": "a key of llm_config.txt (LLM_CONFIG), not an environment variable: prompt_template.py reads it from the config file's dict, for the two batch clients and the service's controlled kind alike",
-    "TERMS_PER_LINE": "a key of llm_config.txt (LLM_CONFIG), not an environment variable: prompt_template.py reads it from the config file's dict, for the two batch clients and the service's controlled kind alike (3 by default, 1 to 5; atrium-keyword-extract#2)",
+    "HF_TOKEN": "read only by llm_run.py, the batch run on local weights (the `llm` image, built locally), for gated models; service/api.py never imports it",
+    "PYTORCH_CUDA_ALLOC_CONF": "PyTorch's own allocator setting, not one of this repo's: llm_utils.py, imported only by llm_run.py (the batch run on local weights), sets expandable segments for the transformers backend and switches them off for vLLM's workers",
+    "PROMPT_TEMPLATE": "a key of llm_config.txt (LLM_CONFIG), not an environment variable: prompt_template.py reads it from the config file's dict, for llm_run.py, the two batch clients and the service's controlled kind alike",
+    "TERMS_PER_LINE": "a key of llm_config.txt (LLM_CONFIG), not an environment variable: prompt_template.py reads it from the config file's dict, for llm_run.py, the two batch clients and the service's controlled kind alike (3 by default, 1 to 5; atrium-keyword-extract#2)",
 }
 
 # In .env.example but read by no Python in this repo — each with a reason.

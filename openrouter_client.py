@@ -2,8 +2,8 @@
 openrouter_client.py — Remote LLM-as-a-service backend (BACKEND=openrouter).
 
 The quality filter, context-window builder, archaeological schema and
-validate_llm_output() are llm_client_shared.py's, shared with ollama_client.py and the
-service's controlled kind.
+validate_llm_output() are llm_client_shared.py's, shared with ollama_client.py, the
+service's controlled kind and llm_run.py (local weights, GPU).
 
 The prompt is prompts/system_prompt.txt under the PROMPT_* flags of the config file
 (llm_config.txt), with the vocabulary under it, and every result carries teater_category_ids (EMIT_CATEGORY_IDS) with a bracketed

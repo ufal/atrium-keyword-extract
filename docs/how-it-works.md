@@ -49,9 +49,15 @@ records behind it (`teater_category_ids`, `additional_category_ids`). A homonym 
 |----------------------------------------------------|------------------------------------------|--------------------------------------------------------------|-----------------------------------------------------------------|
 | the service, `kind=controlled\|both`               | an inference service: OpenRouter, Ollama | the record's lines                                           | the record's `enrichment` block, `entities[].pid`               |
 | `openrouter_client.py`, `ollama_client.py` (batch) | the same                                 | records, CSV, TEITOK (per line); `.md`/`.txt` (per document) | `<doc_id>_enriched.json`, the record with `--document-json-out` |
+| `llm_run.py` (batch, GPU)                          | local weights, vLLM or transformers      | records, CSV, TEITOK (per line)                              | `<doc_id>_enriched.json`, the record with `--document-json-out` |
 
-Both share `llm_client_shared.py`, which needs no GPU stack (`requirements_remote.txt`). The research path on which
-language models were compared, with local weights (`llm_run.py`), is on the [`research` branch](https://github.com/ufal/atrium-keyword-extract/tree/research).
+All three share `llm_client_shared.py`: the line reader and filter, the prompt, the answer schema, the id pass and the
+record writer. The first two need no GPU stack (`requirements_remote.txt`). `llm_run.py` adds `llm_utils.py`,
+`requirements_llm.txt` and the `llm` Docker target, built locally, for the decoding: the model's answer is held to the
+vocabulary's labels while it is written, so the case variants and the accepted composite halves are in the enum it
+decodes under, where the other paths accept them after the reply. How to run it:
+[usage](usage.md#controlled-keywords-on-local-weights-gpu). The comparison of language models made with it is on the
+[`research` branch](https://github.com/ufal/atrium-keyword-extract/tree/research).
 
 The vocabulary:
 

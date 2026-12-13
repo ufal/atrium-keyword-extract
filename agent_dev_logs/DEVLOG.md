@@ -1765,3 +1765,27 @@ Documentation only; no code, test or configuration change.
   * the shared imports are laid out so ruff leaves them alone.
 * **Tests:** the fast lane gives 950 passed, 4 skipped, with the follow-up modules vendored.
 * **Not pushed.**
+
+## 2026-12-13 — atrium-project#77: the runner on local weights back on `test`
+
+* **Asked:** motyc, reviewing the 2.1.0-beta exclusions on atrium-project#77, whether the pilot can still run the
+  controlled kind; K4TEL: the LLM option comes back to the default branch.
+* **Restored from `research`** (`19b7799`, the copy after the split's sync): `llm_run.py`, `llm_utils.py`,
+  `requirements_llm.txt`, `llm-image.yml` (repinned to the hub's `1d6163a`), the Dockerfile's `llm` stage, compose
+  `kw-llm` (with the GPU override), the GPU keys of `llm_config.txt`, and the tests `test_llm_run.py`,
+  `test_llm_utils.py`, `test_offload_budget.py`, `test_llm_run_contract.py`.
+* **Fitted to `test`:**
+  * `--vocab` and `VOCAB_VARIANTS` left out (they stay on `research`); the prompt's layout is the decided one, a
+    config that asks for another is refused;
+  * `llm_client_shared.build_schema(variants_in_enum=)` back, `True` for `llm_run.py` only;
+  * `llm_utils.py` reads, filters and frames rows through `llm_client_shared` (its copies removed): records are
+    inputs, a record's `categ` is final, a non-numeric page or line no longer drops the row, `attempted` is counted;
+  * `--input`, `--output-dir`, `--document-json-dir`, `--document-json`, `--document-json-out`: the record is written
+    by `write_document_record()`, as by the clients; a bad input or a one-file option with several inputs stops the
+    run before the model loads;
+  * `paradata_config(local_weights=)`: the GPU keys are recorded for `llm_run.py` runs only.
+* **Not restored:** `gpu-inference.yml` (no runner), the 22 model runs, `score_categories.py`, the review tools.
+* **Tests:** the fast lane gives 1035 passed, 4 skipped, with torch on CPU (as in CI, through sentence-transformers);
+  two whole runs through the real vLLM loop on a fake engine: a record in and out, a failed line that writes nothing.
+* **Not pushed.**
+

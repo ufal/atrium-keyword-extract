@@ -2,11 +2,12 @@
 llm_client_shared.py — the torch-free front-end of the controlled kind: the LLM over the AMČR and
 TEATER vocabularies, through an inference service rather than local weights.
 
-Shared by the service's controlled kind (``service/api.py``, ``kind=controlled|both``) and the
-two batch clients (``openrouter_client.py``, ``ollama_client.py``). Their dependency set is
-requirements_remote.txt: no torch, no transformers, no vLLM. The GPU path that loaded a model's
-weights (``llm_run.py``, ``llm_utils.py``) is on the ``research`` branch, with its own copies of
-the mechanics below.
+Shared by the service's controlled kind (``service/api.py``, ``kind=controlled|both``), the
+two batch clients (``openrouter_client.py``, ``ollama_client.py``) and the local-weights runner
+(``llm_run.py``). The first three need requirements_remote.txt only: no torch, no transformers, no
+vLLM. ``llm_run.py`` adds the GPU stack (requirements_llm.txt, ``llm_utils.py``) for the decoding
+alone; it reads, filters and frames the lines, builds the prompt and the schema, attaches the ids
+and writes the record with the functions below.
 
 * **The prompt is data.** The instruction text is ``prompts/system_prompt.txt``, rendered by
   ``prompt_template`` (standard library only) under the ``PROMPT_*`` flags of
@@ -120,7 +121,7 @@ def load_config(config_path: str = "llm_config.txt") -> Dict[str, str]:
 
 #: Config keys that are credentials: never written to paradata, which is published with
 #: the record (atrium-project#71). llm_config.txt may hold OPENROUTER_API_KEY (the clients read
-#: it there), and every run used to log the whole file.
+#: it there) or HF_TOKEN (llm_run.py does), and every run used to log the whole file.
 _SECRET_KEY = re.compile(r"(?:API_KEY|TOKEN|SECRET|PASSWORD)$", re.IGNORECASE)
 
 
@@ -143,13 +144,38 @@ _PATH_KEYS = frozenset(
 )
 
 
-def paradata_config(config: Dict[str, str]) -> Dict[str, Any]:
+#: The llm_config.txt settings only llm_run.py reads: the model it loads (MODEL_KEY, from
+#: llm_utils.MODEL_REGISTRY) and how it runs it. A batch client's run uses none of them, so its
+#: paradata do not name them.
+LOCAL_WEIGHTS_KEYS = frozenset(
+    {
+        "MODEL_KEY",
+        "BACKEND",
+        "PREFILL_CHUNK_SIZE",
+        "REUSE_PROMPT_CACHE",
+        "TENSOR_PARALLEL_SIZE",
+        "GPU_MEMORY_UTILIZATION",
+        "VLLM_BATCH_SIZE",
+        "MAX_MODEL_LEN",
+        "CPU_OFFLOAD_GB",
+        "GUIDED_DECODING_BACKEND",
+        "ENABLE_PREFIX_CACHING",
+    }
+)
+
+
+def paradata_config(config: Dict[str, str], *, local_weights: bool = False) -> Dict[str, Any]:
     """``config`` as a run's paradata records it: the settings only (atrium-project#84 decision
     1(c)), without its credentials (:func:`redact_secrets`) and without its file and folder settings
     (:data:`_PATH_KEYS`): the files a run reads and writes are its inputs and outputs, by file name and
-    SHA-512 (:func:`run_input_files`, ``ParadataLogger.add_input_files``)."""
+    SHA-512 (:func:`run_input_files`, ``ParadataLogger.add_input_files``). The settings of the
+    local-weights runner (:data:`LOCAL_WEIGHTS_KEYS`) are recorded only for its own runs
+    (``local_weights=True``, llm_run.py)."""
     return {
-        key: value for key, value in redact_secrets(config).items() if key.upper() not in _PATH_KEYS
+        key: value
+        for key, value in redact_secrets(config).items()
+        if key.upper() not in _PATH_KEYS
+        and (local_weights or key.upper() not in LOCAL_WEIGHTS_KEYS)
     }
 
 
@@ -639,23 +665,28 @@ def build_schema(
     term_names: List[str],
     halves: Optional[Dict[str, str]] = None,
     terms_per_line: int = 1,
+    variants_in_enum: bool = False,
 ) -> type:
     """The answer schema of one line, on every path: the most relevant vocabulary term as
     ``teater_category`` and, with ``terms_per_line`` above 1 (``TERMS_PER_LINE``, 3 by default,
     atrium-keyword-extract#2), up to ``terms_per_line - 1`` more, the more relevant first, as
     ``additional_categories``. ``category_names()`` gives them in that order, each once.
-    The case variants and the accepted composite halves are accepted after the reply (below).
+
+    ``variants_in_enum``: the local-weights path (``llm_run``) decodes under the enum, so the case
+    variants and the accepted composite halves go into it; the clients and the service accept
+    them after the reply instead (below).
     """
     _assert_vocabulary_reached_the_model(term_names)
 
     # A reply that began the category with the other case of its first letter ("Keramika")
-    # failed validation, and its line was lost (issue #2, 2026-10-13: a model that began a
-    # category with a capital letter could only finish it as a label spelt that way, `artefakt`
-    # as `Artemísion`). They are accepted after the reply, so the schema sent to OpenRouter and
-    # Ollama stays the label enum rather than twice its size. The accepted halves of composites are mapped back
+    # failed validation, and its line was lost. llm_run decodes under an enum that holds these
+    # variants (issue #2, 2026-10-13: a model that began a category with a capital letter could
+    # only finish it as a label spelt that way, `artefakt` as `Artemísion`); here they are
+    # accepted after the reply instead, so the schema sent to OpenRouter and Ollama stays the
+    # label enum rather than twice its size. The accepted halves of composites are mapped back
     # the same way (issue #2, Option 2): `jímka` is recorded as `jáma odpadní/jímka`.
     variants = {**composite_half_variants(term_names, halves), **first_letter_variants(term_names)}
-    offered = list(term_names)
+    offered = [*term_names, *variants] if variants_in_enum else list(term_names)
     TermEnum = enum.Enum("TermEnum", {f"term_{i}": name for i, name in enumerate(offered)})
 
     def spelling(value: Any) -> Any:

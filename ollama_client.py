@@ -4,7 +4,7 @@ ollama_client.py — Local Ollama backend (BACKEND=ollama).
 Talks to a locally-running ``ollama serve`` over HTTP instead of loading weights
 into this process. The quality filter, context-window builder, archaeological
 schema and validate_llm_output() are llm_client_shared.py's, shared with
-openrouter_client.py and the service's controlled kind.
+openrouter_client.py, the service's controlled kind and llm_run.py (local weights, GPU).
 
 Structured output uses Ollama's native ``format`` parameter (a JSON Schema
 object, supported since Ollama >= 0.5) — no external constrained-decoding

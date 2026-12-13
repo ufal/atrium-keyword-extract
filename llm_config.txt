@@ -2,17 +2,66 @@
 # The controlled kind — configuration
 # =============================================================================
 #
-# Read by the service's controlled kind (LLM_CONFIG; the environment wins over this file) and
-# by the two batch clients, openrouter_client.py and ollama_client.py (--config). The model is
-# reached through an inference service: OpenRouter (OPENROUTER_MODEL) or Ollama (OLLAMA_MODEL,
-# OLLAMA_HOST), set here or on the command line. The GPU path that loaded a model's weights
-# (llm_run.py, its model registry and inference settings) is on the `research` branch.
+# Read by the service's controlled kind (LLM_CONFIG; the environment wins over this file), by
+# the two batch clients, openrouter_client.py and ollama_client.py (--config), and by llm_run.py,
+# which runs a model on its local weights, on GPUs (its positional argument). The service and the
+# clients reach the model through an inference service: OpenRouter (OPENROUTER_MODEL) or Ollama
+# (OLLAMA_MODEL, OLLAMA_HOST), set here or on the command line. llm_run.py loads MODEL_KEY's
+# weights; the sections marked "llm_run.py only" are its settings, and the others' paradata do
+# not record them. Everything else (paths, prompt, terms per line, filter) is shared.
+#
+# =============================================================================
+# Model on local weights (llm_run.py only)
+# =============================================================================
+# The ONLY required change for llm_run.py is MODEL_KEY. Its inference settings (backend, GPU
+# count, memory utilisation, batch size, context-window cap) come from the model registry in
+# llm_utils.py (MODEL_REGISTRY), and the run prints each effective value with where it came
+# from: "← llm_config.txt" (set here), "(model default)", "(global default)". Override one in
+# "Local weights: inference overrides" at the end of this file.
+#
+# Small  (≤14 B, transformers backend):
+#   qwen-3.5-9b-it  |  qwen3-8b  |  qwen3-14b  |  gemma-3-12b-it  |  gemma-4-12b-it
+#   granite-4.1-8b  |  qwen2.5-7b
+#   The ~58k-token prompt's KV cache comes on top of the weights: 2 GPUs of 24 GB.
+#   qwen3-8b, qwen3-14b and qwen2.5-7b are trained to 32k tokens; the registry turns on
+#   the YaRN scaling Qwen documents for their 128k window (off in the checkpoints).
+#   Granite 4.1 is the one family here that lists Czech among its languages.
+#
+# Small, vLLM backend:
+#   qwen2.5-14b-awq          — AWQ runs natively in vLLM; tp=2 on 24 GB cards; YaRN as above
+#   gemma-4-12b-it-qat       — Google's 4-bit (QAT) Gemma 4 12B, 8.3 GB; one GPU
+#
+# Mid    (≤31 B, transformers backend, BnB 4-bit over 2 GPUs of 24 GB):
+#   qwen-3.6-27b-it  |  qwen-3.8-27b-it  |  gemma-4-31b-it  |  granite-4.1-30b
+#
+# Pre-quantized, vLLM backend, 2 GPUs of 24 GB (tp=2):
+#   gemma-4-31b-it-qat       — Google's 4-bit (QAT) Gemma 4 31B, 19.8 GB
+#   qwen-3.5-35b-moe-gptq    — Qwen's own 4-bit Qwen3.5-35B-A3B (3B active), ~20 GB
+#   qwen-3.8-27b-fp8         — Qwen's FP8 Qwen3.8-27B; on Ampere the weights stay FP8
+#                               and the compute is bf16
+#   qwen-3.6-35b-moe-fp8     — Qwen's FP8 Qwen3.6-35B-A3B (3B active), ~36 GB: ~18 GB
+#                               per GPU, with room for the prompt's 64k window only
+#   gemma-4-26b-moe-awq      — a community 4-bit (AWQ) Gemma 4 26B-A4B, ~17 GB; one GPU
+#                               by default: tp=2 needs quantisation group size 32
+#
+# MoE / large (vLLM backend, auto-selected): gemma-4-26b-moe, qwen-3.6-35b-moe, llama3.1-70b,
+# qwen3-235b-a22b-fp8, llama4-maverick, deepseek-v3; the registry says what each needs.
+#
+# The model comparison of atrium-keyword-extract#2 (22 runs, data_samples/KW_PER_DOC_LLM_*) is on
+# the `research` branch. The default since v1.4.0-beta: its re-runs of 2026-10-19 left
+# qwen-3.8-27b-it (and its -fp8) with no forced label. The controlled kind is not evaluated yet
+# (#2), whichever model runs it.
+MODEL_KEY=qwen-3.8-27b-it
+
+# Hugging Face credentials, only for gated models (gemma-*, llama3.1-70b, llama4-*). Better in
+# the environment (HF_TOKEN): never written to paradata either way.
+# HF_TOKEN=hf_xxxxxxxxxxxxxxxxxxxx
 #
 # =============================================================================
 # Paths
 # =============================================================================
-# The batch clients write to <OUTPUT_DIR>_<model>/, and a document whose output is already
-# there is skipped. Give each variant of one model (PROMPT_* flags, VOCAB_PATH) its own
+# The batch clients and llm_run.py write to <OUTPUT_DIR>_<model>/, and a document whose output is
+# already there is skipped. Give each variant of one model (PROMPT_* flags, VOCAB_PATH) its own
 # OUTPUT_DIR, or the second run skips every document; paradata tell the variants apart by
 # their settings and by the SHA-512 of the template and vocabulary they read.
 INPUT_DIR=data_samples/DOC_LINE_CATEG
@@ -60,8 +109,10 @@ TERMS_PER_LINE=3
 # The category is decoded under the label enum, so a model that starts `jímka` (only the
 # second half of `jáma odpadní/jímka`) was finished as whatever label shares the prefix
 # (`jámová kultura`). The halves accepted in this sheet are allowed too and recorded as their
-# label. The sheet is generated on the `research` branch (`vocab_review.py --composite-halves`);
-# its `verdict` column overrides the rule's `auto_verdict`. false = the label enum only, as before v1.4.0-beta.
+# label (llm_run.py offers them in the enum it decodes under; the service and the clients accept
+# them after the reply). The sheet is generated on the `research` branch
+# (`vocab_review.py --composite-halves`); its `verdict` column overrides the rule's
+# `auto_verdict`. false = the label enum only, as before v1.4.0-beta.
 ACCEPT_COMPOSITE_HALVES=true
 COMPOSITE_HALVES_PATH=data_samples/vocab/composite_halves.csv
 
@@ -72,3 +123,50 @@ INCLUDE_NON_TEXT=true
 MIN_CHAR_COUNT=3
 MIN_CHAR_NON_TEXT=8
 MIN_ALPHA_RATIO_NON_TEXT=0.4
+
+# =============================================================================
+# Local weights: chunked prefill (llm_run.py only, transformers backend)
+# =============================================================================
+# The whole prompt is 58 260 tokens with Qwen3.6's tokenizer. Prefilled in one pass, a
+# single layer's activations outgrow what a 24 GB card has left beside the weights (OOM on
+# every line, Qwen3.6-27B on 2x A30, 2026-10-12). In chunks of this many tokens the peak
+# stays bounded, and the cache carries the state from chunk to chunk, so the computation is
+# the same. 0 = one pass. vLLM chunks its prefill by itself and ignores this.
+PREFILL_CHUNK_SIZE=8192
+
+# =============================================================================
+# Local weights: reuse the shared prompt (llm_run.py only, transformers backend)
+# =============================================================================
+# Every line's prompt is the same ~58k tokens of instructions and vocabulary followed by a
+# few hundred of its own, and without this every line prefills all of it again (~75 s a
+# line for Qwen3.6-27B on 2x A30, 2026-10-12). true: the shared part is prefilled once at
+# start-up (PREFILL_CHUNK_SIZE applies there) and every line starts from it, so a line costs
+# its own tokens and its output. The computation is the same -- identical outputs in fp32
+# tests on every architecture in the registry; bf16 rounding can tip a near-tie. A line that
+# runs out of GPU memory drops the cache, and the run goes on with the full prefill. vLLM does
+# the same by itself (ENABLE_PREFIX_CACHING).
+REUSE_PROMPT_CACHE=true
+
+# =============================================================================
+# Local weights: inference overrides (llm_run.py only; all from the registry by default)
+# =============================================================================
+# Uncomment only to deviate from the model's registry entry, e.g. for another node.
+#
+# Backend: transformers (4-bit BnB) | vllm (multi-GPU, large models, pre-quantized weights).
+# BACKEND=vllm
+# GPUs to shard the model across (vLLM only).
+# TENSOR_PARALLEL_SIZE=2
+# Fraction of each GPU's memory vLLM takes (0.0-0.95).
+# GPU_MEMORY_UTILIZATION=0.88
+# Lines per vLLM generate() call.
+# VLLM_BATCH_SIZE=8
+# The window vLLM serves (vLLM only). The prompt is fitted to it: at 16 384 only ~1 100 of the
+# 4 711 terms reach the model, and the paradata record the cut as a `sampled`
+# `vocab_prompt_budget_tokens` note. For the whole vocabulary set 65536 and size the KV cache.
+# MAX_MODEL_LEN=65536
+# GB of weights kept in CPU memory when the GPUs are too small (vLLM only).
+# CPU_OFFLOAD_GB=0
+# vLLM's structured-outputs backend: xgrammar (default) | guidance | outlines | lm-format-enforcer
+# GUIDED_DECODING_BACKEND=xgrammar
+# Automatic prefix caching (vLLM only); off is not recommended.
+# ENABLE_PREFIX_CACHING=false
