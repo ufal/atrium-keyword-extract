@@ -1789,3 +1789,24 @@ Documentation only; no code, test or configuration change.
   two whole runs through the real vLLM loop on a fake engine: a record in and out, a failed line that writes nothing.
 * **Not pushed.**
 
+## 2026-12-14 — atrium-project#84: ARÚP's answers of 13 December
+
+* **Answered (motyc, 12-13, [atrium-project#84](https://github.com/ufal/atrium-project/issues/84#issuecomment-7677181580)):**
+  1 (a), AMČR stores up to three terms a line, each with its concept ID; the first term ranks the others, it does
+  not make them wrong. 6 (a): the original's name is whatever the workflow passes in.
+* **Decided (the user, 12-14):** answer 1 is enforced in code.
+* **Built (not pushed):**
+  * `prompt_template.MAX_TERMS_PER_LINE = 3`: `TERMS_PER_LINE` takes 1 to 3; 4 and 5 are refused. The record
+    schema allows two further terms.
+  * Every record, and the service's answer, carries every term's IDs. The service ignores `EMIT_CATEGORY_IDS`; the
+    batch clients and `llm_run.py` attach the IDs always and drop them from their own result file only when it is
+    `false` (`llm_client_shared.without_category_ids`).
+  * `/extract_keywords` and `/extract_keywords_text` take `original_name` (422 `invalid_original_name`);
+    `service/openapi.json` re-exported.
+  * Docs: README, `service/README.md`, `docs/how-it-works.md`, `prompts/RUNBOOK.md`, `prompts/system_prompt.txt`,
+    `llm_config.txt`, the CONTRIBUTING row. The tests' records are numbered by page (`2`, not `iv`). The shared
+    modules re-vendored.
+* **Checked:** the controlled kind's answer gives the stored bytes back (`record_from_answer.py`); the statistical
+  kind needs `yake`, absent here, and is covered by the hub's pipeline lane. The fast lane gives 920 passed, 12
+  skipped; ruff is clean.
+* **Not pushed;** the pins move after the hub merges.

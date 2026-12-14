@@ -87,8 +87,9 @@ The statistical kind runs one of three methods over the record's text, for the w
 KeyBERT (the default), YAKE, or KER, the legacy method, which counts lemmas. Every keyword carries its method, score
 and rank, and scores compare only within a method. The controlled kind sends each line to a language model, with a
 prompt that carries the whole vocabulary. The model's answer is constrained to the vocabulary's 4,711 terms. A line
-gets up to three terms (`TERMS_PER_LINE`, at most five), the most relevant first, each written with its AMČR and
-TEATER ids. The details, and the batch path:
+gets up to three terms (`TERMS_PER_LINE`, 1 to 3), the most relevant first, each written with its AMČR and
+TEATER ids: AMČR stores up to three terms a line, each with its concept IDs, and the first term ranks the others
+without making them wrong (atrium-project#84, 13 December). The details, and the batch path:
 [docs/how-it-works.md](docs/how-it-works.md).
 
 ## Where it fits in ATRIUM

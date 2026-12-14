@@ -979,7 +979,10 @@ def attach_category_ids(
     ``teater_category_ids`` is looked up under the label the model selected, which may carry
     a qualifier; the label is then rewritten to its bare form, so a qualifier never leaves
     this stage. A source label that carries brackets of its own (``"GPS (navigační systém)"``)
-    is not in ``strip_map`` and stays as it is. ``emit_ids=False`` is ``EMIT_CATEGORY_IDS=false``.
+    is not in ``strip_map`` and stays as it is. ``emit_ids=False`` leaves the IDs out; no path that
+    writes a record passes it (atrium-project#84, 13 December: every term with its concept IDs), and
+    ``EMIT_CATEGORY_IDS=false`` drops them from a batch's own result file only
+    (``without_category_ids``).
 
     The further terms (``additional_categories``, atrium-keyword-extract#2) get the same
     treatment, in order, with ``additional_category_ids`` one list per term. A further term that
@@ -1018,6 +1021,27 @@ def attach_category_ids(
         enrichment["additional_categories"] = labels[1:]
         if emit_ids:
             enrichment["additional_category_ids"] = id_lists[1:]
+
+
+#: The enrichment fields that carry concept IDs (`teater_category_ids`, `additional_category_ids`).
+CATEGORY_ID_FIELDS = ("teater_category_ids", "additional_category_ids")
+
+
+def without_category_ids(results: List[dict]) -> List[dict]:
+    """`results` as a batch writes them to its own result file under ``EMIT_CATEGORY_IDS=false``:
+    copies whose ``enrichment`` lacks the concept IDs. The results themselves keep them, so a
+    record written from them always carries every term's IDs: AMČR stores up to three terms a
+    line, each with its concept IDs (atrium-project#84, 13 December)."""
+    out = []
+    for result in results:
+        copy = dict(result)
+        enrichment = result.get("enrichment")
+        if isinstance(enrichment, dict):
+            copy["enrichment"] = {
+                k: v for k, v in enrichment.items() if k not in CATEGORY_ID_FIELDS
+            }
+        out.append(copy)
+    return out
 
 
 def _record_key(ids: IdList) -> frozenset:

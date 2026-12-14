@@ -34,7 +34,7 @@ RECORD = {
     "doc_id": DOC,
     "pages": [
         {"page": "1", "page_index": 1, "content_status": "text"},
-        {"page": "iv", "page_index": 2, "content_status": "text"},
+        {"page": "2", "page_index": 2, "content_status": "text"},
     ],
     "lines": [
         {
@@ -46,14 +46,14 @@ RECORD = {
         },
         {"page": "1", "line": 2, "text": "garbage ~~ ##", "categ": "Trash", "quality_score": 0.1},
         {
-            "page": "iv",
+            "page": "2",
             "line": 1,
             "text": "Zámek nad řekou, v příkopu nalezena keramika.",
             "categ": "Clear",
             "quality_score": 0.88,
         },
         {
-            "page": "iv",
+            "page": "2",
             "line": 2,
             "text": "Praha, dne 6. října 1956, Dr. Solle",
             "categ": "Clear",
@@ -70,7 +70,7 @@ RECORD = {
             "type_onto": "FAC",
         },
         {
-            "page": "iv",
+            "page": "2",
             "line": 2,
             "char_span": [0, 5],
             "surface": "Praha",
@@ -114,11 +114,11 @@ def test_one_item_per_line_the_model_was_asked_about_with_the_records_page_label
     body = _post(kind="controlled").json()
     items = body["enrichment"]["items"]
     # The Trash line was not sent; the three others were, in record order.
-    assert [(i["page"], i["line"]) for i in items] == [("1", 1), ("iv", 1), ("iv", 2)]
+    assert [(i["page"], i["line"]) for i in items] == [("1", 1), ("2", 1), ("2", 2)]
     assert len(controlled.chat.calls) == 3
     assert body["controlled"]["outcome"] == "contributed"
     assert body["controlled"]["stats"]["skipped_filter"] == 1
-    assert items[1]["citation"] == f"[Source: {DOC}, Page iv]"
+    assert items[1]["citation"] == f"[Source: {DOC}, Page 2]"
 
 
 def test_ids_are_attached_and_a_qualified_homonym_comes_back_bare(controlled):
@@ -156,18 +156,25 @@ def test_a_line_gets_its_further_terms_with_their_records_in_the_answer_and_the_
     assert body["paradata"]["paradataRecord"]["config"]["terms_per_line"] == 3
 
 
-def test_further_terms_ids_stay_out_when_emit_category_ids_is_off(controlled):
-    controlled.engine["emit_ids"] = False
-    chateau = _post(kind="controlled").json()["enrichment"]["items"][1]
+def test_every_term_keeps_its_ids_whatever_emit_category_ids_says(controlled, monkeypatch):
+    """AMČR stores up to three terms a line, each with its concept IDs (atrium-project#84,
+    13 December): the service's items are the record's, so `EMIT_CATEGORY_IDS=false`, which once
+    left the IDs out here, no longer does (it concerns a batch's own result files)."""
+    monkeypatch.setitem(
+        controlled.engine, "emit_ids", False
+    )  # a setting the service no longer reads
+    body = _post(kind="controlled").json()
+    items = body["enrichment"]["items"]
+    assert all("teater_category_ids" in item for item in items)
+    chateau = items[1]
+    assert chateau["teater_category"] == "zámek"  # the qualifier is stripped regardless
     assert chateau["additional_categories"] == ["keramika"]
-    assert "additional_category_ids" not in chateau
-
-
-def test_ids_stay_out_when_emit_category_ids_is_off(controlled):
-    controlled.engine["emit_ids"] = False
-    items = _post(kind="controlled").json()["enrichment"]["items"]
-    assert all("teater_category_ids" not in item for item in items)
-    assert items[1]["teater_category"] == "zámek"  # the qualifier is stripped regardless
+    assert len(chateau["additional_category_ids"]) == 1
+    record_items = body["document_json"]["enrichment"]["items"]
+    assert all(
+        len(i.get("additional_category_ids", [])) == len(i.get("additional_categories", []))
+        for i in record_items
+    )
 
 
 def test_the_entities_the_vocabulary_knows_get_a_pid_and_no_other_field_changes(controlled):

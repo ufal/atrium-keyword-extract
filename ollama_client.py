@@ -73,6 +73,7 @@ from llm_client_shared import (
     run_input_files,
     run_line_level,
     same_record,
+    without_category_ids,
     write_document_record,
 )
 from vocab_manager import VocabularyManager, vocabulary_provenance
@@ -485,9 +486,10 @@ def main(argv: Optional[List[str]] = None) -> None:
                         min_alpha_ratio_non_text=min_alpha_ratio_non_text,
                         max_consecutive_errors=tool_limits.LLM_MAX_CONSECUTIVE_ERRORS.get(),
                     )
-                attach_category_ids(
-                    results, *(doc_maps if document_mode else line_maps), emit_category_ids
-                )
+                # Always with the IDs: a record written from these results carries every term's
+                # concept IDs (atrium-project#84, 13 December); EMIT_CATEGORY_IDS=false drops them
+                # from this run's own result file only.
+                attach_category_ids(results, *(doc_maps if document_mode else line_maps))
 
                 total_processed += stats["processed"]
                 total_errors += stats["skipped_error"]
@@ -508,7 +510,12 @@ def main(argv: Optional[List[str]] = None) -> None:
                     failed_docs.append(f.name)
                 elif results:
                     with open(out_file, "w", encoding="utf-8") as out_f:
-                        json.dump(results, out_f, indent=4, ensure_ascii=False)
+                        json.dump(
+                            results if emit_category_ids else without_category_ids(results),
+                            out_f,
+                            indent=4,
+                            ensure_ascii=False,
+                        )
                     # The document read (a record as `atrium/document-json`) and the keywords
                     # written, by name and SHA-512.
                     add_document_input(logger, f)

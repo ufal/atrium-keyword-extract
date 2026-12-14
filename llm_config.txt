@@ -71,7 +71,9 @@ PARADATA_DIR=paradata
 
 # Attach the surviving vocabulary term's source record id(s) to each enrichment as
 # teater_category_ids (issue #6, M7). Kept behind a switch since it was agreed to be
-# reversible: "list them now and drop it if it will create some issues."
+# reversible: "list them now and drop it if it will create some issues." Since
+# atrium-project#84 (13 December) false drops them from a batch run's own result files only:
+# a record, and the service's answer, always carry every term's concept IDs.
 EMIT_CATEGORY_IDS=true
 
 # =============================================================================
@@ -97,8 +99,8 @@ PROMPT_MOST_SPECIFIC=true
 PROMPT_CONFIDENCE_RUBRIC=true
 PROMPT_EXAMPLES=true
 
-# Up to how many vocabulary terms a line gets, the most relevant first: 1 to 5, 3 by default
-# (atrium-keyword-extract#2, 2026-12-04). Every path reads it: the service and the batch clients.
+# Up to how many vocabulary terms a line gets, the most relevant first: 1 to 3, 3 by default
+# (atrium-keyword-extract#2, 2026-12-04; AMČR stores up to three, atrium-project#84, 13 December). Every path reads it: the service and the batch clients.
 # Above 1 the prompt's `rule.ranked_terms` renders and each answer, and the record's
 # enrichment item, carries `additional_categories` (at most N - 1 more terms) beside teater_category.
 TERMS_PER_LINE=3

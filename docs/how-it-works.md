@@ -40,9 +40,11 @@ One prompt serves every path. It is [`prompts/system_prompt.txt`](../prompts/sys
 `PROMPT_*` flags of `llm_config.txt` select ([`prompts/RUNBOOK.md`](../prompts/RUNBOOK.md) explains each), followed by
 the vocabulary and the examples. `python3 prompt_template.py --preview` prints it.
 
-A line gets up to `TERMS_PER_LINE` terms, 3 by default and at most 5: the most relevant in `teater_category`, the
+A line gets up to `TERMS_PER_LINE` terms, 3 by default and at most 3: the most relevant in `teater_category`, the
 others in `additional_categories`, the more relevant first (atrium-keyword-extract#2). Each term carries the AMČR/TEATER
-records behind it (`teater_category_ids`, `additional_category_ids`). A homonym the vocabulary build qualified
+records behind it (`teater_category_ids`, `additional_category_ids`), in every record. AMČR stores up to three terms a
+line, each with its concept IDs; the first term ranks the others, it does not make them wrong (atrium-project#84,
+13 December). A homonym the vocabulary build qualified
 (`zámek (sídlo elity)`) comes back as its plain label.
 
 | Path                                               | Model                                    | Reads                                                        | Writes                                                          |

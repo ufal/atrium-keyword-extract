@@ -59,6 +59,7 @@ from llm_client_shared import (  # noqa: E402
     repo_path,
     run_input_files,
     same_record,
+    without_category_ids,
     write_document_record,
 )
 from llm_client_shared import build_schema as _shared_build_schema  # noqa: E402
@@ -691,7 +692,10 @@ def main(
                         prompt_cache=prompt_cache,
                     )
 
-                _attach_category_ids(enriched_results, id_lookup, strip_map, EMIT_CATEGORY_IDS)
+                # Always with the IDs: a record written from these results carries every term's
+                # concept IDs (atrium-project#84, 13 December); EMIT_CATEGORY_IDS=false drops them
+                # from this run's own result file only.
+                _attach_category_ids(enriched_results, id_lookup, strip_map, True)
 
                 was_aborted = bool(doc_stats.get("aborted"))
                 total_processed += doc_stats["processed"]
@@ -741,7 +745,14 @@ def main(
                     failed_docs.append(input_file.name)
                 elif enriched_results:
                     with open(out_file, "w", encoding="utf-8") as out_f:
-                        json.dump(enriched_results, out_f, indent=4, ensure_ascii=False)
+                        json.dump(
+                            enriched_results
+                            if EMIT_CATEGORY_IDS
+                            else without_category_ids(enriched_results),
+                            out_f,
+                            indent=4,
+                            ensure_ascii=False,
+                        )
                     # The document read (a record as `atrium/document-json`) and the keywords
                     # written, by name and SHA-512.
                     add_document_input(logger, input_file)

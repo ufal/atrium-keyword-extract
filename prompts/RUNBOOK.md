@@ -80,7 +80,7 @@ All live in `llm_config.txt`, all read by `prompt_template.py`.
 | `PROMPT_TEMPLATE`                                                                                                                            | a path                          | `prompts/system_prompt.txt` | same         |
 | `PROMPT_TASK_EXTRACT` · `PROMPT_TASK_SELECT` · `PROMPT_METATEXT_RULE` · `PROMPT_OCR_NORMALISATION` · `PROMPT_EXACT_TERM` · `PROMPT_EXAMPLES` | `true` / `false`                | all `true`                  | `true`       |
 | `PROMPT_CATEGORY_FROM_LIST` · `PROMPT_MOST_SPECIFIC` · `PROMPT_CONFIDENCE_RUBRIC` (#2, 2026-10-16)                                           | `true` / `false`                | all `true`                  | `true`       |
-| `TERMS_PER_LINE` (#2: several terms a line are the standard, 2026-12-04; renders `rule.ranked_terms` above 1)                                | `1` to `5`                      | `3`                         | `3`          |
+| `TERMS_PER_LINE` (#2: several terms a line are the standard, 2026-12-04; renders `rule.ranked_terms` above 1)                                | `1` to `3`                      | `3`                         | `3`          |
 
 The batch clients and the service read the config (the service: the file `LLM_CONFIG`
 names), so the shipped column is what actually runs.
@@ -220,10 +220,11 @@ three statements of the contract cannot drift apart.
 
 ### Several terms a line (#2)
 
-A line gets up to `TERMS_PER_LINE` vocabulary terms, 3 by default and 1 to 5: the most relevant in
+A line gets up to `TERMS_PER_LINE` vocabulary terms, 3 by default and 1 to 3: the most relevant in
 `teater_category` and the others in `additional_categories`, the more relevant first. That holds on every
 path, the service and its record included (atrium-keyword-extract#2: one term a line was the wrong
-requirement, 4 December). The rule forbids twins: a term already given in another spelling or word order,
+requirement, 4 December). AMČR stores up to three terms a line, each with its concept IDs; the first term
+ranks the others, it does not make them wrong (atrium-project#84, 13 December), so 4 and 5 are refused. The rule forbids twins: a term already given in another spelling or word order,
 or a broader or narrower form of it. A repeat of a term and the meta-text label are dropped before the
 count; more further terms than asked for, or one outside the vocabulary, fail the line. A meta-text line has
 no further term, and `confidence_score` stays about `teater_category`.
@@ -241,9 +242,10 @@ because it exists three times across the two sources. So every emitted label car
 full set of `{source, id}` records it stands for — its own, plus every record dedup
 absorbed onto it.
 
-Set `EMIT_CATEGORY_IDS=false` in `llm_config.txt` to drop the field; that is M7's *"drop it
-if it will create some issues"*, and it is one config key rather than a code change — read by
-every sender. The prompt is identical either way — ids never enter it.
+Set `EMIT_CATEGORY_IDS=false` in `llm_config.txt` to drop the field from a batch run's own result
+files; that is M7's *"drop it if it will create some issues"*. A record always carries every term's
+ids, whatever the key says, and so does the service's answer: AMČR stores each term with its concept
+IDs (atrium-project#84, 13 December). The prompt is identical either way — ids never enter it.
 
 ### Bracketed qualifiers are stripped back off
 

@@ -16,7 +16,7 @@ NOT_PUBLISHED: dict[str, str] = {
     "HF_TOKEN": "read only by llm_run.py, the batch run on local weights (the `llm` image, built locally), for gated models; service/api.py never imports it",
     "PYTORCH_CUDA_ALLOC_CONF": "PyTorch's own allocator setting, not one of this repo's: llm_utils.py, imported only by llm_run.py (the batch run on local weights), sets expandable segments for the transformers backend and switches them off for vLLM's workers",
     "PROMPT_TEMPLATE": "a key of llm_config.txt (LLM_CONFIG), not an environment variable: prompt_template.py reads it from the config file's dict, for llm_run.py, the two batch clients and the service's controlled kind alike",
-    "TERMS_PER_LINE": "a key of llm_config.txt (LLM_CONFIG), not an environment variable: prompt_template.py reads it from the config file's dict, for llm_run.py, the two batch clients and the service's controlled kind alike (3 by default, 1 to 5; atrium-keyword-extract#2)",
+    "TERMS_PER_LINE": "a key of llm_config.txt (LLM_CONFIG), not an environment variable: prompt_template.py reads it from the config file's dict, for llm_run.py, the two batch clients and the service's controlled kind alike (3 by default, 1 to 3: AMČR stores up to three terms a line, atrium-project#84; atrium-keyword-extract#2)",
 }
 
 # In .env.example but read by no Python in this repo — each with a reason.

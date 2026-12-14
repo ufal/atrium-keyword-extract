@@ -8,7 +8,7 @@
 #   PROMPT_TASK_EXTRACT · PROMPT_TASK_SELECT · PROMPT_METATEXT_RULE
 #   PROMPT_OCR_NORMALISATION · PROMPT_EXACT_TERM · PROMPT_CATEGORY_FROM_LIST
 #   PROMPT_MOST_SPECIFIC · PROMPT_CONFIDENCE_RUBRIC · PROMPT_EXAMPLES   -> true / false
-#   TERMS_PER_LINE -> 1 to 5 (3 by default): above 1, `rule.ranked_terms` renders, with
+#   TERMS_PER_LINE -> 1 to 3 (3 by default; AMČR stores up to three, atrium-project#84): above 1, `rule.ranked_terms` renders, with
 #   {max_additional} as TERMS_PER_LINE - 1, and the examples' {additional_categories} and
 #   {additional_categories_none} lines show the further terms; at 1 those lines go (#2)
 # PROMPT_TEMPLATE names this file.

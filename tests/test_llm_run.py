@@ -106,7 +106,7 @@ def test_one_term_per_line_has_no_additional_categories():
 
 
 def test_ranked_terms_keep_the_most_important_first_and_each_once():
-    """atrium-keyword-extract#2: several terms a line, the most relevant first (3 by default, at most 5)."""
+    """atrium-keyword-extract#2: several terms a line, the most relevant first (3 by default, at most 3)."""
     Model = llm_run.build_schema(["kostel", "hrad", "věž"], terms_per_line=3)
     inst = Model(
         extracted_keywords_cs=["věž"],

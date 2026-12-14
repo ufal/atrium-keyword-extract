@@ -1713,3 +1713,29 @@ def test_a_document_item_keeps_its_further_terms_and_an_unknown_one_fails_the_do
     )
     assert any("'chrám' is not in the vocabulary" in reason for reason in dropped)
     assert any("further terms, at most 2" in reason for reason in dropped)
+
+
+def test_a_batch_file_without_ids_leaves_the_results_whole():
+    """atrium-project#84, 13 December: every term keeps its concept IDs in what a record is written
+    from; `EMIT_CATEGORY_IDS=false` drops them from a batch's own result file only."""
+    results = [
+        {
+            "line": 1,
+            "enrichment": {
+                "teater_category": "kostel",
+                "teater_category_ids": [{"source": "amcr", "id": "HES-1"}],
+                "additional_categories": ["hrob"],
+                "additional_category_ids": [[{"source": "amcr", "id": "HES-2"}]],
+            },
+        },
+        {"line": 2},
+    ]
+    stripped = lcs.without_category_ids(results)
+    assert stripped[0]["enrichment"] == {
+        "teater_category": "kostel",
+        "additional_categories": ["hrob"],
+    }
+    assert stripped[1] == {"line": 2}
+    assert results[0]["enrichment"]["additional_category_ids"] == [
+        [{"source": "amcr", "id": "HES-2"}]
+    ]

@@ -41,7 +41,7 @@ RECORD = {
     "schema_version": "1.0",
     "record_type": "atrium-document",
     "doc_id": "CTX000000009",
-    "pages": [{"page": "1", "page_index": 1}, {"page": "iv", "page_index": 2}],
+    "pages": [{"page": "1", "page_index": 1}, {"page": "2", "page_index": 2}],
     "lines": [
         {
             "page": "1",
@@ -51,13 +51,13 @@ RECORD = {
         },
         {"page": "1", "line": 2, "text": "garbage ~~ ##", "categ": "Trash"},
         {
-            "page": "iv",
+            "page": "2",
             "line": 1,
             "text": "Zámek nad řekou, v příkopu nalezena středověká keramika.",
             "categ": "Clear",
         },
         {
-            "page": "iv",
+            "page": "2",
             "line": 2,
             "text": "Keramika z příkopu a základy kostela.",
             "categ": "Clear",
