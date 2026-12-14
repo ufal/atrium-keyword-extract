@@ -12,9 +12,9 @@ permissions:
 
 jobs:
   check-drift:
-    uses: ufal/atrium-project/.github/workflows/para-drift.reusable.yml@1d6163a3b963e5640fd26375c6b1383c40f37ab9  # v1
+    uses: ufal/atrium-project/.github/workflows/para-drift.reusable.yml@a27c78fc9f44ee8647cc0e71db557d33b80bba81  # v1
     with:
-      hub-ref: 1d6163a3b963e5640fd26375c6b1383c40f37ab9
+      hub-ref: a27c78fc9f44ee8647cc0e71db557d33b80bba81
       # atrium-project#72 B: api_util/teitok_read.py and bbox_scale.py are nlp-enrich's, pinned by
       # tests/test_vendored_teitok_parity.py. The reusable checks the owner out at the commit its
       # pin file adopted (ADOPTED["commit"]) and compares the copies with it byte for byte, so a
