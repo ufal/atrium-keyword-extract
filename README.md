@@ -136,7 +136,8 @@ What left this tool's releases in 2.1.0-beta is on the
   `gpu-inference.yml`, which waits for a GPU runner. The runner itself is back in the tool (atrium-project#77,
   13 December): [usage](docs/usage.md#controlled-keywords-on-local-weights-gpu).
 - **The comparison of vocabularies of #2:** [`score_categories.py`](https://github.com/ufal/atrium-keyword-extract/blob/research/score_categories.py), `llm_run.py --vocab`,
-  `vocab_review.py --dedup` and `dedup_candidates.csv`.
+  `vocab_review.py --dedup` and `dedup_candidates.csv`; its cluster sweep (five models × three vocabularies × the
+  prompt settings) in [`cluster/issue2_sweep/`](https://github.com/ufal/atrium-keyword-extract/tree/research/cluster/issue2_sweep).
 - **The vocabulary review:** [`vocab_review.py`](https://github.com/ufal/atrium-keyword-extract/blob/research/vocab_review.py), [`corpus_review.py`](https://github.com/ufal/atrium-keyword-extract/blob/research/corpus_review.py), the
   review and corpus sheets and the two decision packages in [`data_samples/vocab/`](https://github.com/ufal/atrium-keyword-extract/tree/research/data_samples/vocab), and §2–3 of
   its [runbook](https://github.com/ufal/atrium-keyword-extract/blob/research/data_samples/vocab/RUNBOOK.md).

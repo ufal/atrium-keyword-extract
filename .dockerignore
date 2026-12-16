@@ -46,6 +46,9 @@ vocab_review.py
 decision_client.py
 dm_run.py
 decisions/
+# The controlled-vocabulary sweep of #2 (Slurm scripts and its table), run from a research
+# checkout on the cluster, never from an image.
+cluster/
 TEMP/
 *.log
 *.png
