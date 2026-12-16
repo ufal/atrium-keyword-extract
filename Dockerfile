@@ -141,8 +141,10 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=180s --retries=3 \
 
 
 # ---------------------------------------------------------------------------
-# Optional LLM/GPU variant (`llm`): the research GPU path. Not released since v2.0.1-beta
-# (atrium-project#67 R7); docker-compose.gpu.yaml builds it locally.
+# Optional LLM/GPU variant (`llm`): the controlled kind on a model's local weights (llm_run.py,
+# vLLM or transformers). Built locally only, never published (atrium-project#67 R7):
+# `docker compose --profile llm build kw-llm` (docker-compose.yaml, with docker-compose.gpu.yaml
+# for the GPUs); llm-image.yml checks on dispatch that it still builds.
 # ---------------------------------------------------------------------------
 FROM base AS llm
 

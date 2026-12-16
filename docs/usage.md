@@ -169,48 +169,59 @@ With either client, a document whose inference failed in part writes nothing: a 
 The run then exits 1, and its paradata say `failed`. So does a run with `--document-json-out` that has no record to
 hand back.
 
-The research run on a GPU node:
+### Controlled keywords on local weights (GPU)
+
+`llm_run.py` runs the model itself, from its weights, on the GPUs of the machine. No inference service and no API key
+are needed: use it where the documents must not leave the machine, or where no OpenRouter account or Ollama server is
+available. It sends the same prompt and writes the same results and record as the two clients; only the decoding
+differs: the answer is held to the vocabulary's labels while the model writes it, through vLLM's structured outputs
+or lm-format-enforcer.
 
 ```bash
 pip install -r requirements.txt -r requirements_llm.txt   # vLLM brings its own torch pin
-$EDITOR llm_config.txt     # MODEL_KEY; INPUT_DIR (line CSVs or *.teitok.xml), OUTPUT_DIR, PARADATA_DIR
+$EDITOR llm_config.txt         # MODEL_KEY (from the model registry in llm_utils.py)
 python llm_run.py --download   # where huggingface.co is reachable: MODEL_KEY into the HF cache
-python llm_run.py          # or: python llm_run.py <another config>
+python llm_run.py --input records/ --document-json-dir records/       # a folder of records, in place
+python llm_run.py --input <doc>.document.json --document-json-out <doc>.kw.document.json
 ```
+
+- **Inputs:** a record (`*.document.json`), a line table (CSV) or a TEITOK file (`*.teitok.xml`), one file or a folder
+  (`--input`, else `INPUT_DIR`). The lines are read, filtered and framed by the same code as in the service
+  (`llm_client_shared.read_input_rows`); a record's `categ` is taken as it is. The whole-document mode of the clients
+  (`.md`, `.txt`) has no local path.
+- **Outputs:** `<OUTPUT_DIR>_<model>/<doc_id>_enriched.json` per document (`--output-dir` to change it), and with
+  `--document-json-dir` (or `--document-json`/`--document-json-out` for one file) the record with keyword-extract's
+  `enrichment` block, written by the clients' writer (`llm_client_shared.write_document_record`); other tools' blocks
+  pass through. A document whose output already exists is skipped, so a stopped job resumes.
+- **Failures:** a document with a line the model did not answer in the vocabulary writes nothing, no record included,
+  and gets `<doc_id>_enriched.abort.json` after ten consecutive errors. The run exits 1, and its paradata say
+  `failed`. An input it cannot read, or a one-file record option given several inputs, stops the run before the model
+  loads.
+- **Paradata:** a record in `PARADATA_DIR`, as for the clients: `config` holds the settings of `llm_config.txt` (with
+  `MODEL_KEY` and the inference settings), the vocabulary build and the prompt's settings, never a file or a folder or
+  a token; the files read and written are entries by name and SHA-512. `ATRIUM_PARADATA_JOB` adds the run to a job
+  crate, as for `keywords.py`.
 
 A GPU node without internet access (`HF_HUB_OFFLINE=1`) loads a model only from the Hugging Face cache. Fetch it first
 on a machine that has access, into the same `HF_HOME`; `--download KEY ...` takes several keys. The download fetches
-what a run reads (configs, tokenizer, weights; not README or LICENSE) and skips files already cached, for which
-huggingface_hub then reports 0 B. It ends with what the cache holds. A run whose model files are not all cached stops
-before loading and names what is missing.
-
-What the research run does:
-
-- It writes `<OUTPUT_DIR>_<model>/<doc_id>_enriched.json` per document, and `<doc_id>_enriched.abort.json` after ten
-  consecutive errors.
-- It skips a document whose output already exists, so a stopped job resumes. To redo an aborted document, delete its
-  two files.
-- It writes a paradata record whose `config` holds the settings of `llm_config.txt` only, with the vocabulary build
-  (tool version, terms, sources) and the prompt's settings; never a file or a folder (atrium-project#84 decision 1).
-  The files it reads (`llm_config.txt`, the vocabulary and its sidecar, the prompt template, the composite halves,
-  each document) and writes (each `_enriched.json`) are `inputs`/`outputs` entries by file name and SHA-512.
-- A run in which a document failed exits 1, and its paradata say `failed`.
+what a run reads (configs, tokenizer, weights; not README or LICENSE) and skips files already cached. A run whose model
+files are not all cached stops before loading and names what is missing.
 
 The whole prompt is about 58k tokens. A model served with a smaller window sees only a prefix of the vocabulary, and
 the paradata record it as `sampled`, with how many terms were left out. A line whose prompt is still over the window
 is sent with fewer neighbouring lines as context (`llm_context_window`, `split`); a line that does not fit even alone
-stops the run. The large vLLM models do this at their default `MAX_MODEL_LEN` of 16384.
-
-To keep the run fast and within memory:
+fails its document. The large vLLM models do this at their default `MAX_MODEL_LEN` of 16384. To keep the run fast and
+within memory:
 
 - vLLM computes the prompt's shared part once and reuses it (prefix caching). So does `BACKEND=transformers` with
-  `REUSE_PROMPT_CACHE=true`; without it, every line re-reads the whole prompt.
+  `REUSE_PROMPT_CACHE=true`; without it, every line reads the whole prompt again.
 - `PREFILL_CHUNK_SIZE` keeps the transformers prefill within a 24 GB card.
-- Hybrid models (Qwen3.5, Qwen3.6) need `flash-linear-attention`, which `requirements_llm.txt` lists. Without it their
-  linear-attention layers run on a reference kernel that is far slower and does not fit.
+- Hybrid models (Qwen3.5, Qwen3.6) need `flash-linear-attention`, which `requirements_llm.txt` lists.
 
-The `llm` image carries no sample inputs, and whatever it writes outside `/data` goes with the container. Point
-`INPUT_DIR`, `OUTPUT_DIR` and `PARADATA_DIR` under `/data` in the `llm_config.txt` the compose file mounts.
+Which model to run is a choice, not a result: the controlled kind is not evaluated yet
+([atrium-keyword-extract#2](https://github.com/ufal/atrium-keyword-extract/issues/2)). The comparison of 22 models made
+with this runner, and its `--vocab` option over three vocabularies, are on the
+[`research` branch](https://github.com/ufal/atrium-keyword-extract/tree/research/data_samples).
 
 ## Run the Docker images
 
@@ -220,7 +231,7 @@ The Dockerfile has three targets. A release publishes the first two; the `llm` i
 |--------|-------------------------------------------|---------------------------------------------------------------------|
 | `api`  | `ghcr.io/ufal/atrium-keyword-extract-api` | the service, both kinds — **the production image** (no LLM weights) |
 | `base` | `ghcr.io/ufal/atrium-keyword-extract`     | the batch CLI (`keywords.py`)                                       |
-| `llm`  | `atrium-keyword-extract-llm:local`        | the research LLM batch run, GPU; compose builds it (`kw-llm`)       |
+| `llm`  | `atrium-keyword-extract-llm:local`        | `llm_run.py`, the controlled kind on local weights, GPU             |
 
 The batch image passes its arguments to `keywords.py` (`docker run IMAGE -i /data/UDP -m yake`). Its entry point,
 the hub-canonical `container_entrypoint.py`, names `keywords.py` by its absolute path: a first argument that names a
@@ -231,8 +242,13 @@ is still a folder; the `llm` image does the same for `llm_run.py`.
 ```bash
 docker compose --profile api up                       # the service on :8000
 docker compose run --rm kw -i /data/UDP -m yake       # the batch CLI
-docker compose -f docker-compose.yaml -f docker-compose.gpu.yaml --profile llm run --rm kw-llm
+docker compose -f docker-compose.yaml -f docker-compose.gpu.yaml --profile llm run --rm kw-llm \
+  llm_config.txt --input /data/records --document-json-dir /data/records   # local weights, GPU
 ```
+
+The `llm` image carries no sample inputs, and whatever it writes outside `/data` goes with the container: point
+`PARADATA_DIR` (and `INPUT_DIR`, `OUTPUT_DIR` if you use them) under `/data` in the `llm_config.txt` the compose file
+mounts. `llm-image.yml`, run by hand, checks that the target still builds; no workflow publishes it.
 
 ## The command line and the service
 

@@ -31,6 +31,8 @@ def test_llm_run_cli_help():
     )
     assert res.returncode == 0
     assert "usage" in res.stdout.lower() or "help" in res.stdout.lower()
+    # The record options of the batch clients (llm_client_shared.write_document_record).
+    assert "--document-json-dir" in res.stdout and "--document-json-out" in res.stdout
 
 
 def test_keywords_cli_help():

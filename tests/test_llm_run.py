@@ -1,9 +1,10 @@
 """
-tests/test_llm_run.py — the torch-free logic units of the llm_run.py entry point.
+tests/test_llm_run.py — the llm_run.py entry point, without a GPU.
 
 Schema construction, system-prompt assembly with its token-budget truncation, the id/qualifier
-passthrough (issue #6, B2/B3/C4), and the abort-marker sidecar. The runtime loop
-(process_document*) needs a real model and is exercised only in the slow GPU lane.
+passthrough (issue #6, B2/B3/C4), the abort-marker sidecar, the inputs and the record options,
+and two whole runs through the real vLLM document loop with a fake engine: a record in and out,
+and a failed line that writes nothing. Real inference needs a model and a GPU.
 
 llm_run imports torch and transformers at module scope, so this file skips on a machine without
 them rather than failing; the docker-tool test lane has both (through sentence-transformers), so
@@ -105,7 +106,7 @@ def test_one_term_per_line_has_no_additional_categories():
 
 
 def test_ranked_terms_keep_the_most_important_first_and_each_once():
-    """atrium-keyword-extract#2: several terms a line, the most relevant first (3 by default, at most 5)."""
+    """atrium-keyword-extract#2: several terms a line, the most relevant first (3 by default, at most 3)."""
     Model = llm_run.build_schema(["kostel", "hrad", "věž"], terms_per_line=3)
     inst = Model(
         extracted_keywords_cs=["věž"],
@@ -173,22 +174,151 @@ def test_the_ranked_terms_get_their_ids_and_bare_labels():
     assert enrichment["additional_category_ids"] == [[{"source": "amcr", "id": "Z1"}], []]
 
 
-def test_a_vocabulary_variant_sets_its_file_its_own_output_and_says_so():
-    from vocab_manager import VOCAB_VARIANTS, vocab_variant_config
+def test_the_runner_reads_records_tables_and_teitok_and_refuses_anything_else(tmp_path):
+    """The inputs of the line mode, a record first among them (the pipeline hands one over)."""
+    names = ["CTX1.document.json", "CTX2.csv", "CTX3.teitok.xml", "notes.md", "CTX4.alto.xml"]
+    for name in names:
+        (tmp_path / name).write_text("x", encoding="utf-8")
+    found = llm_run.collect_input_files(tmp_path)
+    assert [p.name for p in found] == ["CTX1.document.json", "CTX2.csv", "CTX3.teitok.xml"]
+    assert llm_run.collect_input_files(tmp_path / "CTX1.document.json") == [
+        tmp_path / "CTX1.document.json"
+    ]
+    # A file named on purpose that the runner cannot read stops the run before the model loads.
+    with pytest.raises(SystemExit, match="notes.md"):
+        llm_run.collect_input_files(tmp_path / "notes.md")
+    with pytest.raises(SystemExit, match="no input"):
+        llm_run.collect_input_files(tmp_path / "missing")
 
-    config = vocab_variant_config(
-        {"OUTPUT_DIR": "data_samples/KW_PER_DOC_LLM", "MODEL_KEY": "m"}, "amcr"
+
+def test_the_one_file_record_options_need_one_input_and_file_the_baseline(tmp_path):
+    record = tmp_path / "CTX000000001.document.json"
+    record.write_text("{}", encoding="utf-8")
+    table = tmp_path / "CTX000000002.csv"
+    table.write_text("text\n", encoding="utf-8")
+    assert llm_run.prepare_document_json([record], None, None, None) is None
+    assert llm_run.prepare_document_json([record], tmp_path, None, None) == tmp_path
+    with pytest.raises(SystemExit, match="exactly one input"):
+        llm_run.prepare_document_json([record, table], None, None, tmp_path / "out.json")
+    # A record input is its own baseline, filed under its canonical doc_id.
+    scratch = llm_run.prepare_document_json([record], None, None, tmp_path / "out.json")
+    assert (scratch / "CTX000000001.document.json").read_text(encoding="utf-8") == "{}"
+    # Another input takes the named baseline under the input's doc_id.
+    scratch = llm_run.prepare_document_json([table], None, record, None)
+    assert (scratch / "CTX000000002.document.json").is_file()
+    with pytest.raises(SystemExit, match="not found"):
+        llm_run.prepare_document_json([table], None, tmp_path / "none.json", None)
+
+
+class _ChatTokenizer(_FakeTokenizer):
+    """The two calls llm_utils makes of a tokenizer on the vLLM path."""
+
+    bos_token_id = None
+
+    def apply_chat_template(self, messages, tokenize=False, add_generation_prompt=True, **_kw):
+        return "\n".join(m["content"] for m in messages)
+
+    def encode(self, text: str) -> list:
+        return list(range(len(text.split())))
+
+
+def _stub_vllm(monkeypatch, answer):
+    """Everything of a vLLM run but the GPU: the engine answers ``answer`` to every line."""
+    from types import SimpleNamespace
+
+    class _Engine:
+        def generate(self, prompts, _params):
+            return [
+                SimpleNamespace(
+                    prompt_token_ids=p["prompt_token_ids"],
+                    outputs=[
+                        SimpleNamespace(text=json.dumps(answer, ensure_ascii=False), token_ids=[1])
+                    ],
+                )
+                for p in prompts
+            ]
+
+    import sys
+    import types
+
+    # process_document_vllm checks that vLLM is importable; the engine itself is the fake above.
+    monkeypatch.setitem(sys.modules, "vllm", types.ModuleType("vllm"))
+    monkeypatch.setattr(llm_run, "_check_backend_deps", lambda *a: None)
+    monkeypatch.setattr(llm_run, "log_gpu_info", lambda: None)
+    monkeypatch.setattr(llm_run, "log_gpu_memory", lambda label="": None)
+    monkeypatch.setattr(llm_run.llm_utils, "hub_offline", lambda: False)
+    monkeypatch.setattr(llm_utils, "_guided_json_sampling_params", lambda schema, n: None)
+    monkeypatch.setattr(
+        llm_run,
+        "load_vllm_engine",
+        lambda **_kw: (_Engine(), _ChatTokenizer(), {"context_window": 100_000}),
     )
-    assert config["VOCAB_PATH"] == VOCAB_VARIANTS["amcr"] == "data_samples/vocab/amcr_nested.json"
-    assert (
-        config["OUTPUT_DIR"] == "data_samples/KW_PER_DOC_LLM_amcr"
-        and config["VOCAB_VARIANT"] == "amcr"
+
+
+_ANSWER = {
+    "extracted_keywords_cs": ["kostel"],
+    "extracted_keywords_en": ["church"],
+    "teater_category": "Kostel",  # the other case of the first letter: in the enum on this path
+    "confidence_score": 0.9,
+}
+
+
+def _vllm_config(env):
+    text = env.config.read_text(encoding="utf-8")
+    env.config.write_text(text + "MODEL_KEY=qwen-3.8-27b-it\nBACKEND=vllm\n", encoding="utf-8")
+    return str(env.config)
+
+
+def test_a_local_run_writes_the_record_with_the_clients_writer(
+    remote_client_env, seeded_baseline, monkeypatch
+):
+    """A record in, the record out with keyword-extract's `enrichment` block and every upstream
+    block kept: the same write as the batch clients', through the real vLLM document loop."""
+    from atrium_document import load_document
+
+    env = remote_client_env
+    _stub_vllm(monkeypatch, _ANSWER)
+    out_path = env.root / "5_kw.json"
+
+    llm_run.main(
+        _vllm_config(env),
+        input_path=seeded_baseline,
+        output_dir=env.output_dir,
+        document_json_out=out_path,
     )
-    assert set(VOCAB_VARIANTS) == {"amcr", "teater", "union"}
-    for path in VOCAB_VARIANTS.values():
-        assert (llm_run.Path(__file__).resolve().parent.parent / path).is_file(), path
-    with pytest.raises(ValueError, match="unknown vocabulary variant"):
-        vocab_variant_config({}, "aat")
+
+    record = load_document(str(out_path))
+    assert record["doc_id"] == env.doc_id
+    for block in ("pages", "lines", "entities"):
+        assert block in record, f"upstream {block!r} block was discarded"
+    item = record["enrichment"]["items"][0]
+    assert item["teater_category"] == "kostel"  # recorded as the vocabulary spells it
+    assert item["page"] == "1" and item["line"] == 1  # the record's own page label
+    assert (env.output_dir / f"{env.doc_id}_enriched.json").is_file()
+    paradata = sorted((env.root / "paradata").glob("*.json"))
+    assert paradata, "the run wrote no paradata"
+    run = json.loads(paradata[-1].read_text(encoding="utf-8"))
+    assert "/tmp" not in json.dumps(run.get("config", {})), "a local path reached the paradata"
+
+
+def test_a_failed_line_writes_nothing_and_fails_the_run(
+    remote_client_env, seeded_baseline, monkeypatch
+):
+    """An answer outside the vocabulary fails its line; the document writes nothing, no record
+    included, and the run exits 1 (atrium-project#84, D13)."""
+    env = remote_client_env
+    _stub_vllm(monkeypatch, {**_ANSWER, "teater_category": "not a term"})
+
+    with pytest.raises(SystemExit) as stop:
+        llm_run.main(
+            _vllm_config(env),
+            input_path=seeded_baseline,
+            output_dir=env.output_dir,
+            document_json_dir=env.record_dir,
+        )
+    assert stop.value.code == 1
+    assert not (env.output_dir / f"{env.doc_id}_enriched.json").exists()
+    assert "enrichment" not in json.loads(seeded_baseline.read_text(encoding="utf-8"))
 
 
 def test_build_schema_rejects_unknown_category():
@@ -391,7 +521,8 @@ def _run_until_loading(tmp_path, monkeypatch, offline, problem):
     import huggingface_hub
 
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "cfg.txt").write_text("MODEL_KEY=qwen-3.8-27b-it\n", encoding="utf-8")
+    (tmp_path / "cfg.txt").write_text("MODEL_KEY=qwen-3.8-27b-it\nINPUT_DIR=in\n", encoding="utf-8")
+    (tmp_path / "in").mkdir(exist_ok=True)
     monkeypatch.setattr(huggingface_hub, "is_offline_mode", lambda: offline)
     checked = []
     monkeypatch.setattr(
@@ -437,3 +568,21 @@ def test_download_says_what_the_cache_holds(tmp_path, monkeypatch, capsys):
     llm_run.main("cfg.txt", download=["granite-4.1-30b", "gemma-4-12b-it"])
     assert keys == ["qwen-3.8-27b-it", "granite-4.1-30b", "gemma-4-12b-it"]
     assert capsys.readouterr().out.count(f"complete: 2 files, 0.1 GB in {snapshot}") == 3
+
+
+def test_a_vocabulary_variant_sets_its_file_its_own_output_and_says_so():
+    from vocab_manager import VOCAB_VARIANTS, vocab_variant_config
+
+    config = vocab_variant_config(
+        {"OUTPUT_DIR": "data_samples/KW_PER_DOC_LLM", "MODEL_KEY": "m"}, "amcr"
+    )
+    assert config["VOCAB_PATH"] == VOCAB_VARIANTS["amcr"] == "data_samples/vocab/amcr_nested.json"
+    assert (
+        config["OUTPUT_DIR"] == "data_samples/KW_PER_DOC_LLM_amcr"
+        and config["VOCAB_VARIANT"] == "amcr"
+    )
+    assert set(VOCAB_VARIANTS) == {"amcr", "teater", "union"}
+    for path in VOCAB_VARIANTS.values():
+        assert (llm_run.Path(__file__).resolve().parent.parent / path).is_file(), path
+    with pytest.raises(ValueError, match="unknown vocabulary variant"):
+        vocab_variant_config({}, "aat")

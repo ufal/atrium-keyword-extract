@@ -9,13 +9,15 @@ list this prompt injects. Issue
 imports only the standard library, so every command below runs in a bare checkout — which
 is the point: a reviewer ruling on wording should be able to read the wording.
 
-**One prompt, three senders.** The research GPU run (`llm_run.py`), the two batch clients
-over an inference service (`openrouter_client.py`, `ollama_client.py`) and the service's
-controlled kind (`POST /extract_keywords`, `kind=controlled|both`) all render this template
-under the same `llm_config.txt` — the latter two through `llm_client_shared.py`, which until
-2026-10-07 carried a prompt literal of its own (llm-enrich's copy, without the M11/M12
-guardrail, the flags, the ids or the qualifier stripping). A test holds its untruncated prompt
-byte-identical to `prompt_full.txt`.
+**One prompt, three senders.** The two batch clients over an inference service
+(`openrouter_client.py`, `ollama_client.py`), the service's controlled kind
+(`POST /extract_keywords`, `kind=controlled|both`) and the runner on local weights (`llm_run.py`)
+render this template under the same `llm_config.txt`, through `llm_client_shared.py` and
+`prompt_template.py`. `llm_client_shared.py` until 2026-10-07 carried a prompt literal of its own
+(llm-enrich's copy, without the M11/M12 guardrail, the flags, the ids or the qualifier stripping).
+A test holds its untruncated prompt byte-identical to `prompt_full.txt`. `llm_run.py` measures the
+prompt with the model's own tokenizer instead of the 4-characters-a-token estimate, so where the
+window is small it may keep a different number of terms; its paradata say how many.
 
 ## What is in this directory
 
@@ -78,9 +80,9 @@ All live in `llm_config.txt`, all read by `prompt_template.py`.
 | `PROMPT_TEMPLATE`                                                                                                                            | a path                          | `prompts/system_prompt.txt` | same         |
 | `PROMPT_TASK_EXTRACT` · `PROMPT_TASK_SELECT` · `PROMPT_METATEXT_RULE` · `PROMPT_OCR_NORMALISATION` · `PROMPT_EXACT_TERM` · `PROMPT_EXAMPLES` | `true` / `false`                | all `true`                  | `true`       |
 | `PROMPT_CATEGORY_FROM_LIST` · `PROMPT_MOST_SPECIFIC` · `PROMPT_CONFIDENCE_RUBRIC` (#2, 2026-10-16)                                           | `true` / `false`                | all `true`                  | `true`       |
+| `TERMS_PER_LINE` (#2: several terms a line are the standard, 2026-12-04; renders `rule.ranked_terms` above 1)                                | `1` to `3`                      | `3`                         | `3`          |
 | `PROMPT_GEO_GUARDRAIL`                                                                                                                       | `strict` / `preference` / `off` | **`preference`** (M11/M12)  | `strict`     |
 | `PROMPT_VOCAB_GROUPING`                                                                                                                      | `facet_sub` / `facet` / `flat`  | `facet_sub`                 | `facet_sub`  |
-| `TERMS_PER_LINE` (#2: several terms a line are the standard, 2026-12-04; renders `rule.ranked_terms` above 1)                                | `1` to `5`                      | `3`                         | `3`          |
 
 The two columns differ in one place, deliberately. The code default is `strict` — the
 wording the pipeline used for its whole history, so a config that says nothing behaves as
@@ -252,10 +254,11 @@ three statements of the contract cannot drift apart.
 
 ### Several terms a line (#2)
 
-A line gets up to `TERMS_PER_LINE` vocabulary terms, 3 by default and 1 to 5: the most relevant in
+A line gets up to `TERMS_PER_LINE` vocabulary terms, 3 by default and 1 to 3: the most relevant in
 `teater_category` and the others in `additional_categories`, the more relevant first. That holds on every
 path, the service and its record included (atrium-keyword-extract#2: one term a line was the wrong
-requirement, 4 December). The rule forbids twins: a term already given in another spelling or word order,
+requirement, 4 December). AMČR stores up to three terms a line, each with its concept IDs; the first term
+ranks the others, it does not make them wrong (atrium-project#84, 13 December), so 4 and 5 are refused. The rule forbids twins: a term already given in another spelling or word order,
 or a broader or narrower form of it. A repeat of a term and the meta-text label are dropped before the
 count; more further terms than asked for, or one outside the vocabulary, fail the line. A meta-text line has
 no further term, and `confidence_score` stays about `teater_category`.
@@ -273,9 +276,10 @@ because it exists three times across the two sources. So every emitted label car
 full set of `{source, id}` records it stands for — its own, plus every record dedup
 absorbed onto it.
 
-Set `EMIT_CATEGORY_IDS=false` in `llm_config.txt` to drop the field; that is M7's *"drop it
-if it will create some issues"*, and it is one config key rather than a code change — read by
-every sender. The prompt is identical either way — ids never enter it.
+Set `EMIT_CATEGORY_IDS=false` in `llm_config.txt` to drop the field from a batch run's own result
+files; that is M7's *"drop it if it will create some issues"*. A record always carries every term's
+ids, whatever the key says, and so does the service's answer: AMČR stores each term with its concept
+IDs (atrium-project#84, 13 December). The prompt is identical either way — ids never enter it.
 
 ### Bracketed qualifiers are stripped back off
 

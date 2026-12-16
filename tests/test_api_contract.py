@@ -364,3 +364,31 @@ def test_a_backend_that_fails_every_call_is_a_502_error_body(controlled):
 def test_info_with_a_ready_controlled_kind_conforms_to_the_published_schema(controlled):
     body = _conforms("get", "/info", 200, client.get("/info"))
     assert body["controlled"]["ready"] is True
+
+
+def test_the_original_keeps_the_name_the_workflow_passed():
+    """atrium-project#84, 13 December: the original file's distribution name is whatever the workflow
+    passes in (`original_name`), `original` without one; one that cannot be the original's is a 422."""
+    text = {"text": _TEXT, "method": "yake", "num_keywords": 3}
+    plain = _conforms(
+        "post", "/extract_keywords_text", 200, client.post("/extract_keywords_text", json=text)
+    )
+    assert [e["name"] for e in plain["paradata"]["object"]] == ["original"]
+    named = client.post(
+        "/extract_keywords_text", json={**text, "original_name": "soubor/txt"}
+    ).json()
+    assert [e["name"] for e in named["paradata"]["object"]] == ["soubor/txt"]
+    files = {"file": ("zprava.txt", _TEXT.encode("utf-8"), "text/plain")}
+    upload = client.post(
+        "/extract_keywords", files=files, data={"method": "yake", "original_name": "soubor/txt"}
+    )
+    assert upload.status_code == 200, upload.text
+    assert [e["name"] for e in upload.json()["paradata"]["object"]] == ["soubor/txt"]
+    for response in (
+        client.post("/extract_keywords_text", json={**text, "original_name": "metadata-en"}),
+        client.post(
+            "/extract_keywords", files=files, data={"method": "yake", "original_name": "a b"}
+        ),
+    ):
+        assert response.status_code == 422, response.text
+        assert response.json()["reason"] == "invalid_original_name"

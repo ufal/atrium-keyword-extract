@@ -40,20 +40,26 @@ One prompt serves every path. It is [`prompts/system_prompt.txt`](../prompts/sys
 `PROMPT_*` flags of `llm_config.txt` select ([`prompts/RUNBOOK.md`](../prompts/RUNBOOK.md) explains each), followed by
 the vocabulary and the examples. `python3 prompt_template.py --preview` prints it.
 
-A line gets up to `TERMS_PER_LINE` terms, 3 by default and at most 5: the most relevant in `teater_category`, the
+A line gets up to `TERMS_PER_LINE` terms, 3 by default and at most 3: the most relevant in `teater_category`, the
 others in `additional_categories`, the more relevant first (atrium-keyword-extract#2). Each term carries the AMČR/TEATER
-records behind it (`teater_category_ids`, `additional_category_ids`). A homonym the vocabulary build qualified
+records behind it (`teater_category_ids`, `additional_category_ids`), in every record. AMČR stores up to three terms a
+line, each with its concept IDs; the first term ranks the others, it does not make them wrong (atrium-project#84,
+13 December). A homonym the vocabulary build qualified
 (`zámek (sídlo elity)`) comes back as its plain label.
 
 | Path                                               | Model                                    | Reads                                                        | Writes                                                          |
 |----------------------------------------------------|------------------------------------------|--------------------------------------------------------------|-----------------------------------------------------------------|
 | the service, `kind=controlled\|both`               | an inference service: OpenRouter, Ollama | the record's lines                                           | the record's `enrichment` block, `entities[].pid`               |
 | `openrouter_client.py`, `ollama_client.py` (batch) | the same                                 | records, CSV, TEITOK (per line); `.md`/`.txt` (per document) | `<doc_id>_enriched.json`, the record with `--document-json-out` |
-| `llm_run.py` (research, GPU)                       | local weights, vLLM or transformers      | CSV, TEITOK                                                  | `<doc_id>_enriched.json`                                        |
+| `llm_run.py` (batch, GPU)                          | local weights, vLLM or transformers      | records, CSV, TEITOK (per line)                              | `<doc_id>_enriched.json`, the record with `--document-json-out` |
 
-The first two share `llm_client_shared.py`, which needs no GPU stack (`requirements_remote.txt`). The third is the
-research path, on which language models were compared. It uses `llm_utils.py`, `requirements_llm.txt` and the `llm`
-Docker target.
+All three share `llm_client_shared.py`: the line reader and filter, the prompt, the answer schema, the id pass and the
+record writer. The first two need no GPU stack (`requirements_remote.txt`). `llm_run.py` adds `llm_utils.py`,
+`requirements_llm.txt` and the `llm` Docker target, built locally, for the decoding: the model's answer is held to the
+vocabulary's labels while it is written, so the case variants and the accepted composite halves are in the enum it
+decodes under, where the other paths accept them after the reply. How to run it:
+[usage](usage.md#controlled-keywords-on-local-weights-gpu). The comparison of language models made with it is on the
+[`research` branch](https://github.com/ufal/atrium-keyword-extract/tree/research).
 
 The vocabulary:
 

@@ -1,5 +1,5 @@
 # 📓 atrium-keyword-extract — agent_dev_logs/DEVLOG.md (timeline index)
-> _Keyword extraction: statistical keywords (KeyBERT/YAKE) and controlled keywords from the AMČR/TEATER vocabulary through an LLM, with the CC0 vocabulary as a release asset. Split from atrium-nlp-enrich and atrium-llm-enrich on 2026-10-01. 2 open issues: #2 (research, deferred past the pilot, atrium-project#67) and #3 (decision models over the vocabulary, #2's Option 4, opened 2026-11-06; a sub-issue of atrium-project#83); #1 closed 2026-10-12 (its pair removed 2026-11-19). **Starting set of the pilot phase: v1.6.4-beta** (`0d5a2f3`, 2026-11-04; immutable, with `images.json`; atrium-project#77); v1.6.3-beta and the mistyped `v1.6.3.-beta` were tagged, not released; **v1.6.5-beta** (11-06, the Galaxy entry point) · **v2.0.0-beta** (2026-11-28, `e93cc67`: record 2.0, atrium-project#84's decisions 1 and 2; immutable, with `images.json` and the vocabulary bundle). `test` = `master` = the tag. Hub workflows pinned to `ff0a8ea` (`v1`). Latest entry: 2026-11-29 (#3: the descent tree as a question set, not pushed)._
+> _Keyword extraction: statistical keywords (KeyBERT/YAKE) and controlled keywords from the AMČR/TEATER vocabulary through an LLM, with the CC0 vocabulary as a release asset. Split from atrium-nlp-enrich and atrium-llm-enrich on 2026-10-01. 2 open issues: #2 (research, deferred past the pilot, atrium-project#67) and #3 (decision models over the vocabulary, #2's Option 4, opened 2026-11-06; a sub-issue of atrium-project#83); #1 closed 2026-10-12 (its pair removed 2026-11-19). **Starting set of the pilot phase: v1.6.4-beta** (`0d5a2f3`, 2026-11-04; immutable, with `images.json`; atrium-project#77); v1.6.3-beta and the mistyped `v1.6.3.-beta` were tagged, not released; **v1.6.5-beta** (11-06, the Galaxy entry point) · **v2.0.0-beta** (2026-11-28, `e93cc67`: record 2.0, atrium-project#84's decisions 1 and 2; immutable, with `images.json` and the vocabulary bundle). Then **v2.0.1-beta** (12-02) and **v2.0.2-beta** (12-04, `9b5d588`). `test` = `master` = `e1467ed`: #20 (several terms a line) and #21 (the research split), unreleased until 2.1.0-beta; `research` holds the experiments and takes the files `test` updated by name at each tag release. Hub workflows pinned to `0ba471d` (`v1`). Latest entry: 2026-12-09 (atrium-project#84 Q23 after #26: the 409 declared; not pushed)._
 > _Per-issue detail: `digests/{id}.digest.md` · `plans/{id}.plan.md` · `issues/` exports (source of truth). Entries before 2026-10-01 are atrium-nlp-enrich's, where #2 was #6. Cross-repo history lives in `ufal/atrium-project/agent_dev_logs/DEVLOG.md`._
 
 ## 2026-04-17
@@ -1706,3 +1706,146 @@ Documentation only; no code, test or configuration change.
   `llm_run.py --vocab` put back on #20's `llm_run.py`, before this pull request merges; afterwards it takes fixes
   from `test` file by file, never by merge or rebase.
 * **Not pushed.**
+
+## 2026-12-06 — before 2.1.0-beta: `research` synced, the moved parts named with their links
+
+* **Asked (the user, 12-06):** review `test`, `master` and `research` and close the gaps before 2.1.0-beta;
+  `research` never tracks `test` and takes the files `test` updated by name at each tag release.
+* **Found:** `research` (`19b7799`) was `v2.0.2-beta` plus the research archive's `llm_run.py` and its test, without
+  #20 or #21, so `tests/test_llm_run.py` failed 10 of 23 (`build_schema` from before #20). The user syncs it by file:
+  the 42 files #20 changed, from `6ee6576` (not #2's tooling, which `research` keeps from `v2.0.2-beta`, and not its
+  `llm_run.py`), then `CONTRIBUTING.md` and `agent_dev_logs` from `e1467ed`. Rehearsed in a clone: nothing deleted,
+  1170 passed and 7 skipped, the prompt and vocabulary checks clean.
+* **Docs:** the README's "On the `research` branch" section names every moved part with a link;
+  `data_samples/README.md` names the moved samples; the `v2.1.0-beta` row links the branch and no longer counts
+  `llm_run.py` among `test`'s paths; CONTRIBUTING's research section says how it is synced.
+* **A sample that was never committed:** `data_samples/README.md` has described `RECORD/CTX000000003.document.json`
+  and a call with it since #15, but only the `agent-skill` branch (#17) held the file. It is added: the hub's chain
+  record after nlp-enrich (`fixtures/chain/CTX000000003/records/3_nlp.json`, byte for byte), valid record 2.0.
+* **Logs:** the #2 export taken again (66 comments; motyc's request of 12-04 and the three around it were missing);
+  Status lines in plans and digests 2 and 3; notes in `doc-schema-v2.plan.md`.
+* **The sync at each tag:** the pull request carries this repository's script, rehearsed with this branch standing in
+  for `v2.1.0-beta`.
+* **Not pushed.**
+
+## 2026-12-09 — atrium-project#84 Q23: the job crate through the service; the record read named once
+* **Asked (the user, 12-08/09):** every service operation that returns paradata takes and returns the hub's job
+  crate (one block per service, merged into `paradata/<distribution>`).
+* **Done (not pushed):**
+  * The shared modules are re-vendored from the hub's #84 Q23 commit.
+  * `/extract_keywords` (form part) and `/extract_keywords_text` (JSON member) take `paradata_job`, checked before any
+    work, and return it with the call's run in keyword-extract's block. A part that is not a job crate gets 422
+    `invalid_paradata_job`; a re-run under `ATRIUM_PARADATA_JOB_ON_RERUN=fail` gets 409. `service/openapi.json` is
+    re-exported.
+  * **The record read is named once.** `keywords.py`, `ollama_client.py` and `openrouter_client.py` named a record
+    input twice: as the file `<doc_id>.document.json`, and again as the `atrium/document-json` baseline the writer
+    opened (seen in the hub's chain sample). Now `llm_client_shared.add_document_input()` names a record as
+    `atrium/document-json`, and `same_record()` stops the writer from naming the same bytes again.
+  * `.env.example` documents `ATRIUM_PARADATA_JOB` and `ATRIUM_PARADATA_JOB_ON_RERUN`.
+  * Docs: `service/README.md` (the field, the errors, the setting), `docs/reference/outputs.md`, and the
+    CONTRIBUTING `v2.1.0-beta` row.
+* **Tests:** four job-crate tests in `tests/test_api_service.py`, and the record-once test in
+  `tests/test_cli_service_parity.py`. The fast lane gives 948 passed, 4 skipped, with YAKE installed.
+* **Not pushed;** the pins move after the hub merges.
+
+## 2026-12-09 — atrium-project#84 Q23, after #26: the 409 declared, the hub's follow-up
+
+* **Found:** #26 merged into `test` early (the user, 12-09), before the hub's follow-up. On `test`:
+  * `check-drift` fails until `v1` moves;
+  * the vendored `atrium_rocrate.py` carries a hand-made import layout (pre-commit's ruff), which the next re-vendor
+    would undo.
+* **Done (not pushed):**
+  * `/extract_keywords` and `/extract_keywords_text` declare the 409 of a refused re-run (the hub's follow-up rule:
+    an operation that takes `paradata_job` declares it).
+  * `service/openapi.json` is re-exported.
+* **With the hub's follow-up** (re-vendored by the user, then the pins move):
+  * a `keywords.py` run and a call on the same record are one step (a re-run is keyed on the record type and the
+    inputs);
+  * a call ignores `ATRIUM_PARADATA_JOB`;
+  * the shared imports are laid out so ruff leaves them alone.
+* **Tests:** the fast lane gives 950 passed, 4 skipped, with the follow-up modules vendored.
+* **Not pushed.**
+
+## 2026-12-13 — atrium-project#77: the runner on local weights back on `test`
+
+* **Asked:** motyc, reviewing the 2.1.0-beta exclusions on atrium-project#77, whether the pilot can still run the
+  controlled kind; K4TEL: the LLM option comes back to the default branch.
+* **Restored from `research`** (`19b7799`, the copy after the split's sync): `llm_run.py`, `llm_utils.py`,
+  `requirements_llm.txt`, `llm-image.yml` (repinned to the hub's `1d6163a`), the Dockerfile's `llm` stage, compose
+  `kw-llm` (with the GPU override), the GPU keys of `llm_config.txt`, and the tests `test_llm_run.py`,
+  `test_llm_utils.py`, `test_offload_budget.py`, `test_llm_run_contract.py`.
+* **Fitted to `test`:**
+  * `--vocab` and `VOCAB_VARIANTS` left out (they stay on `research`); the prompt's layout is the decided one, a
+    config that asks for another is refused;
+  * `llm_client_shared.build_schema(variants_in_enum=)` back, `True` for `llm_run.py` only;
+  * `llm_utils.py` reads, filters and frames rows through `llm_client_shared` (its copies removed): records are
+    inputs, a record's `categ` is final, a non-numeric page or line no longer drops the row, `attempted` is counted;
+  * `--input`, `--output-dir`, `--document-json-dir`, `--document-json`, `--document-json-out`: the record is written
+    by `write_document_record()`, as by the clients; a bad input or a one-file option with several inputs stops the
+    run before the model loads;
+  * `paradata_config(local_weights=)`: the GPU keys are recorded for `llm_run.py` runs only.
+* **Not restored:** `gpu-inference.yml` (no runner), the 22 model runs, `score_categories.py`, the review tools.
+* **Tests:** the fast lane gives 1035 passed, 4 skipped, with torch on CPU (as in CI, through sentence-transformers);
+  two whole runs through the real vLLM loop on a fake engine: a record in and out, a failed line that writes nothing.
+* **Not pushed.**
+
+## 2026-12-14 — atrium-project#84: ARÚP's answers of 13 December
+
+* **Answered (motyc, 12-13, [atrium-project#84](https://github.com/ufal/atrium-project/issues/84#issuecomment-7677181580)):**
+  1 (a), AMČR stores up to three terms a line, each with its concept ID; the first term ranks the others, it does
+  not make them wrong. 6 (a): the original's name is whatever the workflow passes in.
+* **Decided (the user, 12-14):** answer 1 is enforced in code.
+* **Built (not pushed):**
+  * `prompt_template.MAX_TERMS_PER_LINE = 3`: `TERMS_PER_LINE` takes 1 to 3; 4 and 5 are refused. The record
+    schema allows two further terms.
+  * Every record, and the service's answer, carries every term's IDs. The service ignores `EMIT_CATEGORY_IDS`; the
+    batch clients and `llm_run.py` attach the IDs always and drop them from their own result file only when it is
+    `false` (`llm_client_shared.without_category_ids`).
+  * `/extract_keywords` and `/extract_keywords_text` take `original_name` (422 `invalid_original_name`);
+    `service/openapi.json` re-exported.
+  * Docs: README, `service/README.md`, `docs/how-it-works.md`, `prompts/RUNBOOK.md`, `prompts/system_prompt.txt`,
+    `llm_config.txt`, the CONTRIBUTING row. The tests' records are numbered by page (`2`, not `iv`). The shared
+    modules re-vendored.
+* **Checked:** the controlled kind's answer gives the stored bytes back (`record_from_answer.py`); the statistical
+  kind needs `yake`, absent here, and is covered by the hub's pipeline lane. The fast lane gives 920 passed, 12
+  skipped; ruff is clean.
+* **Not pushed;** the pins move after the hub merges.
+
+## 2026-12-14 — v2.1.0-beta prepared (atrium-project#77)
+
+* **Asked (the user, 12-14):** the release check before the pilot handover, and the version bump for the tag.
+* **Merged before it:** the research split, the job crate, ARÚP's answers of 13 December (atrium-project#84), all on
+  `test` with green checks; the hub's `v1` (`a27c78f`) pinned, the shared modules identical to the hub's.
+* **Changed:** `CITATION.cff` (`2.1.0-beta`; `date-released` is the tag day), `para_config.txt`, `service/openapi.json`
+  re-exported (the version only). The CONTRIBUTING `v2.1.0-beta` row: Status empty, as for a released row.
+* **Vocabulary:** the sidecars restamped (`python vocab_build.py --from-flat --skos`); the terms are unchanged, and
+  `--check` is up to date.
+* **Checks:** `check_version.py --tag v2.1.0-beta --require-tag` passes; the fast suite gives 1044 passed, 4 skipped.
+* **Not pushed;** the tag waits for motyc's agreement on atrium-project#77.
+
+## 2026-12-14 — the shared modules re-vendored for docproc 1.1 (ARUP-CAS/aiscr-docs-pipeline#21, #22)
+
+* The hub's docproc 1.1 change, copied as it is: `atrium_page_selection.py` reads 1.1's routing (`forced`,
+  `atr_pages`, `select_pages(..., assembled=)`); `atrium_paradata.py`/`atrium_rocrate.py` name the ATR's docproc of
+  the forced pages `docproc-atr` (not stored); the record schema's and the service's wording of the routing.
+  `service/openapi.json` re-exported (descriptions only). No logic of this tool changes.
+* **Not pushed;** the hub pins move with the copies once the hub commit exists.
+
+## 2026-12-15 — tool ids of unreleased builds (ARUP-CAS/aiscr-docs-pipeline#13)
+
+* **Re-vendored from the hub:** `atrium_rocrate.py` and `tests/test_atrium_rocrate.py`. A run's tool is its release
+  page only for a released version; a build whose version names its commit (`git-<sha>`, `0.1.0.dev0+<sha>`) is
+  `<repository>/tree/<sha>`, any other development version its repository. The cluster run of 15 December had named
+  the ATR's dev build and the hub's assemble step by release pages that do not exist. No logic of this tool changes.
+* **Not pushed;** the hub pins move with the copies once the hub commit exists.
+
+## 2026-12-15 (second round) — before v2.1.0-beta: the ATR's run in the job crate
+
+* **Re-vendored from the hub:** `atrium_paradata.py`, `atrium_rocrate.py` and `tests/test_atrium_rocrate.py`.
+  `atrium_rocrate.py --job-add-atr CRATE --atr-output FILE [--atr-stored] [--original-sha512 HEX]` adds the open
+  ATR's run to a document's job crate from the ATR's own RO-Crate (`atrium_paradata.atr_run_record`): the ATR and
+  its components with their own licences, a dated run, the original by name and SHA-512, and the exact bytes it
+  wrote as `atr/docproc-json` (stored) or `docproc-atr` (not stored). The stored docproc's paradata no longer name
+  an "unidentified" ATR run (aiscr-docs-pipeline#13).
+* **Release row:** `CONTRIBUTING.md`'s `v2.1.0-beta` row names the docproc 1.1 and ATR work.
+* **Not pushed;** the hub pins move with the copies once the hub commit exists.

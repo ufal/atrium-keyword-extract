@@ -1,14 +1,12 @@
 """
 openrouter_client.py — Remote LLM-as-a-service backend (BACKEND=openrouter).
 
-Reuses the same quality filter, context-window builder, archaeological
-schema, and validate_llm_output() as the transformers/vLLM engine (via
-llm_client_shared.py — see that module's docstring for why this is a
-duplicate front-end rather than an import of llm_utils.py/llm_run.py).
+The quality filter, context-window builder, archaeological schema and
+validate_llm_output() are llm_client_shared.py's, shared with ollama_client.py, the
+service's controlled kind and llm_run.py (local weights, GPU).
 
-The prompt is the GPU path's: prompts/system_prompt.txt under the PROMPT_* flags of
-the config file (llm_config.txt), with the vocabulary laid out per PROMPT_VOCAB_GROUPING,
-and every result carries teater_category_ids (EMIT_CATEGORY_IDS) with a bracketed
+The prompt is prompts/system_prompt.txt under the PROMPT_* flags of the config file
+(llm_config.txt), with the vocabulary under it, and every result carries teater_category_ids (EMIT_CATEGORY_IDS) with a bracketed
 homonym's qualifier stripped back off. A run refuses to start when the configured
 guardrail wording contradicts the vocabulary (llm_client_shared.prompt_contradictions).
 
@@ -55,6 +53,7 @@ from llm_client_shared import (
     TAXONOMY_CONFIG,
     ReplyTruncated,
     RequestRefused,
+    add_document_input,
     attach_category_ids,
     build_document_schema,
     build_document_system_prompt,
@@ -76,6 +75,8 @@ from llm_client_shared import (
     run_document_level,
     run_input_files,
     run_line_level,
+    same_record,
+    without_category_ids,
     write_document_record,
 )
 from vocab_manager import VocabularyManager, vocabulary_provenance
@@ -535,9 +536,10 @@ def main(argv: Optional[List[str]] = None) -> None:
                         min_alpha_ratio_non_text=min_alpha_ratio_non_text,
                         max_consecutive_errors=tool_limits.LLM_MAX_CONSECUTIVE_ERRORS.get(),
                     )
-                attach_category_ids(
-                    results, *(doc_maps if document_mode else line_maps), emit_category_ids
-                )
+                # Always with the IDs: a record written from these results carries every term's
+                # concept IDs (atrium-project#84, 13 December); EMIT_CATEGORY_IDS=false drops them
+                # from this run's own result file only.
+                attach_category_ids(results, *(doc_maps if document_mode else line_maps))
 
                 total_processed += stats["processed"]
                 total_errors += stats["skipped_error"]
@@ -558,9 +560,15 @@ def main(argv: Optional[List[str]] = None) -> None:
                     failed_docs.append(f.name)
                 elif results:
                     with open(out_file, "w", encoding="utf-8") as out_f:
-                        json.dump(results, out_f, indent=4, ensure_ascii=False)
-                    # The document read and the keywords written, by file name and SHA-512.
-                    logger.add_input_files(f)
+                        json.dump(
+                            results if emit_category_ids else without_category_ids(results),
+                            out_f,
+                            indent=4,
+                            ensure_ascii=False,
+                        )
+                    # The document read (a record as `atrium/document-json`) and the keywords
+                    # written, by name and SHA-512.
+                    add_document_input(logger, f)
                     logger.add_output_files(out_file)
                     tqdm.write(f"  -> {len(results)} records -> {out_file.name}")
                     logger.log_success("json", count=1)
@@ -596,6 +604,8 @@ def main(argv: Optional[List[str]] = None) -> None:
                         # used rather than resolve_pid's built-in default path.
                         vocab_dir=os.path.dirname(vocab_path) or ".",
                         logger=logger,
+                        # The record read is named once (above), not again as the baseline.
+                        log_input=not same_record(f, args.document_json_dir, doc_id),
                     )
                     if record_path is not None:
                         document_records[doc_id] = Path(record_path)

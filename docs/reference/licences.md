@@ -14,8 +14,10 @@ output follow the source document. They are stated by whoever holds them, for th
 | AMČR and TEATER vocabularies                                | CC0              | the vocabulary build, the controlled kind                                    |
 
 The language model of the controlled kind has no row. Its terms depend on the model a deployment chooses
-(`OPENROUTER_MODEL`, `OLLAMA_MODEL`, `MODEL_KEY`), and every run records that model's id in its paradata. The source
-document's own licence applies to its text.
+(`OPENROUTER_MODEL`, `OLLAMA_MODEL`, or `MODEL_KEY` for `llm_run.py`, which loads the weights itself: the model card
+on the Hugging Face Hub gives their licence, and gated models need its terms accepted), and every run records that
+model's id in its paradata. vLLM, PyTorch and transformers (`requirements_llm.txt`) run the model and are Apache-2.0
+or BSD-3-Clause; they shape no output's rights. The source document's own licence applies to its text.
 
 **YAKE.** The package's PyPI metadata says LGPLv3. The `LICENSE` file it ships (yake 0.7.3) is the GNU AGPL-3.0, with a
 commercial licence available from INESC TEC. The declaration follows the `LICENSE` file.

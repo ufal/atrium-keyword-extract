@@ -83,7 +83,8 @@ BLOCK_FLAGS: Dict[str, str] = {
 # `additional_categories` (at most N - 1 terms); 1 gives the single-term answer.
 TERMS_PER_LINE_FLAG = "TERMS_PER_LINE"
 DEFAULT_TERMS_PER_LINE = 3
-MAX_TERMS_PER_LINE = 5
+#: AMČR stores up to three terms a line, each with its concept IDs (atrium-project#84, 13 December).
+MAX_TERMS_PER_LINE = 3
 RANKED_TERMS_BLOCK = "rule.ranked_terms"
 #: The placeholder in the block's text that becomes N - 1.
 RANKED_TERMS_PLACEHOLDER = "{max_additional}"

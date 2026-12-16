@@ -48,10 +48,13 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 
 from .atrium_service import (
+    JOB_PART_DESCRIPTION,
+    ORIGINAL_NAME_DESCRIPTION,
     AtriumDocument,
     AtriumHTTPError,
     CreateAction,
     InfoBase,
+    JobCrate,
     LimitNote,
     ServiceState,
     add_cors,
@@ -63,7 +66,10 @@ from .atrium_service import (
     busy,
     check_body_size,
     error_responses,
+    job_with_action,
     operation_id,
+    parse_job_part,
+    parse_original_name,
     parse_record_part,
     read_tool_version,
     read_upload_bounded,
@@ -234,22 +240,24 @@ class EnrichmentItem(BaseModel):
         None,
         description=(
             "Every AMČR/TEATER record the label stands for: its own, and those of the same label the vocabulary "
-            "build merged into it. Empty for the meta-text label; absent when `EMIT_CATEGORY_IDS` is off."
+            "build merged into it. Empty for the meta-text label. Always written: AMČR stores each term with its "
+            "concept IDs (atrium-project#84, 13 December); `EMIT_CATEGORY_IDS` concerns a batch's own result files."
         ),
     )
     additional_categories: Optional[List[str]] = Field(
         None,
         description=(
             "The further vocabulary terms the line supports, after `teater_category`, the more relevant first, "
-            "at most `TERMS_PER_LINE` - 1 (3 terms a line by default, at most 5); empty when no other term "
-            "applies and on a meta-text line. Absent when `TERMS_PER_LINE` is 1."
+            "at most `TERMS_PER_LINE` - 1 (3 terms a line by default and at most, as AMČR stores them; "
+            "atrium-project#84, 13 December); empty when no other term applies and on a meta-text line. Each is as "
+            "valid as the first: the order only ranks them. Absent when `TERMS_PER_LINE` is 1."
         ),
     )
     additional_category_ids: Optional[List[List[CategoryId]]] = Field(
         None,
         description=(
-            "The records behind each of `additional_categories`, in the same order; absent when "
-            "`EMIT_CATEGORY_IDS` is off."
+            "The concept IDs behind each of `additional_categories`, in the same order; always written with "
+            "them (atrium-project#84, 13 December)."
         ),
     )
     confidence_score: float = Field(
@@ -335,6 +343,13 @@ class ExtractResponse(BaseModel):
     paradata: Optional[CreateAction] = Field(
         description="The call's provenance: its Process Run Crate `CreateAction` (atrium-project#71)."
     )
+    paradata_job: Optional[JobCrate] = Field(
+        None,
+        description=(
+            "Only when the request sent `paradata_job`: the document's job crate with this call's run added to "
+            "keyword-extract's block; every other block is as it was sent (atrium-project#84). Pass it on."
+        ),
+    )
     limits_applied: List[LimitNote] = Field(
         description="Every limit that shaped the result without refusing it."
     )
@@ -400,7 +415,8 @@ class ControlledPrompt(BaseModel):
     terms_per_line: int = Field(
         3,
         description="`TERMS_PER_LINE`: how many vocabulary terms a line gets at most, the most "
-        "relevant in `teater_category` and the others in `additional_categories` (1 to 5).",
+        "relevant in `teater_category` and the others in `additional_categories` (1 to 3: AMČR stores up to "
+        "three a line, atrium-project#84).",
     )
 
 
@@ -446,6 +462,8 @@ class ExtractTextRequest(BaseModel):
         description="How many keywords to return; at most `max_keywords`.",
     )
     lang: Lang = "cs"
+    paradata_job: Optional[Dict[str, Any]] = Field(None, description=JOB_PART_DESCRIPTION)
+    original_name: Optional[str] = Field(None, description=ORIGINAL_NAME_DESCRIPTION)
 
 
 class _Slots:
@@ -598,7 +616,6 @@ def _load_controlled() -> Dict[str, Any]:
         "chat_fn": chat_fn,
         "id_lookup": id_lookup,
         "strip_map": strip_map,
-        "emit_ids": config.get("EMIT_CATEGORY_IDS", "true").lower() == "true",
         "filter_params": {
             "include_non_text": config.get("INCLUDE_NON_TEXT", "true").lower() == "true",
             "min_char_count": int(config.get("MIN_CHAR_COUNT", "3")),
@@ -805,7 +822,9 @@ def _run_controlled(doc: _Doc, doc_id: str, engine: Dict[str, Any]):
         max_consecutive_errors=LLM_MAX_CONSECUTIVE_ERRORS.get(),
         errors=errors,
     )
-    llm.attach_category_ids(results, engine["id_lookup"], engine["strip_map"], engine["emit_ids"])
+    # Every term with its concept IDs, whatever EMIT_CATEGORY_IDS says: the answer's items are the
+    # record's, and AMČR stores each term with its IDs (atrium-project#84, 13 December).
+    llm.attach_category_ids(results, engine["id_lookup"], engine["strip_map"])
     return results, stats, errors
 
 
@@ -854,11 +873,6 @@ def _write_record(
     return out
 
 
-#: The distribution name a file or text this service is sent is recorded under: the document's
-#: original. AMČR has not named that distribution yet (atrium-project#84, Q11).
-ORIGINAL_DISTRIBUTION = "original"
-
-
 def _paradata(logger_: ParadataLogger) -> Dict[str, Any]:
     """The call's CreateAction (paradata 3.0, atrium-project#84): what it read — the record version,
     or the text as the original — and what it wrote: the record, with the blocks and fields
@@ -879,11 +893,13 @@ async def _run(
     sent: List[tuple],
     record: Optional[Dict[str, Any]] = None,
     record_bytes: Optional[bytes] = None,
+    job: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """The extraction of one request: the slot, the work, the response.
 
     ``record``/``record_bytes``: the record sent to ``/extract_keywords``, which the controlled kind
-    returns with its block; ``None`` for a text.
+    returns with its block; ``None`` for a text. ``job``: the document's job crate the request sent,
+    returned with this call's run in keyword-extract's block (atrium-project#84).
     """
     statistical = kind in ("statistical", "both")
     controlled = kind in ("controlled", "both")
@@ -1014,6 +1030,9 @@ async def _run(
         response["enrichment"] = enrichment
     if written is not None:
         response.update(written)
+    action = _paradata(pd)
+    if job is not None:
+        response["paradata_job"] = job_with_action(job, action)
     return {
         "doc_id": doc_id,
         "kind": kind,
@@ -1024,7 +1043,7 @@ async def _run(
         "kinds": kinds,
         "words": doc.words,
         **response,
-        "paradata": _paradata(pd),
+        "paradata": action,
         "limits_applied": pd.limits_applied,
     }
 
@@ -1068,7 +1087,8 @@ attach_health(app, state=_state)
 #: The statuses a call refuses or fails with (§4.4), beyond the app-wide 422/500. 501: the controlled
 #: kind, alone or with `both`, in a deployment without an LLM backend; 502: a call to that backend
 #: failed (D13).
-_EXTRACT_ERRORS = (413, 429, 501, 502)
+# 409: a `paradata_job` re-run refused under ATRIUM_PARADATA_JOB_ON_RERUN=fail (atrium-project#84 Q23).
+_EXTRACT_ERRORS = (409, 413, 429, 501, 502)
 
 _RECORD_HELP = (
     "The ATRIUM document record, after nlp-enrich: its `lines[].text` are read per page (lines categorised "
@@ -1119,7 +1139,20 @@ async def extract_keywords(
         True,
         description="Also extract per page, from the record's `lines[].page` or the file's pages.",
     ),
+    paradata_job: UploadFile = File(  # noqa: B008
+        None,
+        description=JOB_PART_DESCRIPTION,
+        json_schema_extra={"contentMediaType": "application/json"},
+    ),
+    original_name: Optional[str] = Form(None, description=ORIGINAL_NAME_DESCRIPTION),  # noqa: B008
 ):
+    # The original's name and the job crate first: either refused before any work (atrium-project#84).
+    source_name = parse_original_name(original_name)
+    job = (
+        parse_job_part(await read_upload_bounded(paradata_job, MAX_UPLOAD.get(), "paradata_job"))
+        if paradata_job is not None
+        else None
+    )
     data: Optional[bytes] = None
     record: Optional[Dict[str, Any]] = None
     if document_json is not None:
@@ -1135,12 +1168,13 @@ async def extract_keywords(
     chosen = method or DEFAULT_KW_METHOD
     _validate(kind, chosen, num_keywords)
     # What the call read, by AMČR distribution name (paradata 3.0, atrium-project#84): the record
-    # version, and a file as the document's original (AMČR has not named that one yet, #84 Q11).
+    # version, and a file as the document's original, under the name the workflow passed
+    # (`original_name`, `original` without one; atrium-project#84, 13 December).
     sent: List[tuple] = []
     if file_data:
         name = (file.filename if file is not None else None) or "upload.txt"
         doc = _doc_from_file(name, file_data)
-        sent.append((ORIGINAL_DISTRIBUTION, file_data, file.content_type or None))
+        sent.append((source_name, file_data, file.content_type or None))
     else:
         doc = _doc_from_record(record)
     _check_size(doc)
@@ -1157,6 +1191,7 @@ async def extract_keywords(
         sent,
         record=record,
         record_bytes=data if record is not None else None,
+        job=job,
     )
 
 
@@ -1175,13 +1210,23 @@ async def extract_keywords_text(payload: ExtractTextRequest, request: Request):
     """
     # The body is bounded like an upload (atrium-project#53).
     await check_body_size(request, MAX_UPLOAD.get(), "Request body")
+    source_name = parse_original_name(payload.original_name)
+    job = parse_job_part(payload.paradata_job)
     chosen = payload.method or DEFAULT_KW_METHOD
     _validate(payload.kind, chosen, payload.num_keywords)
     doc = _doc_from_text(payload.text)
     _check_size(doc)
-    sent = [(ORIGINAL_DISTRIBUTION, payload.text.encode("utf-8"), "text/plain")]
+    sent = [(source_name, payload.text.encode("utf-8"), "text/plain")]
     return await _run(
-        doc, payload.doc_id, payload.kind, chosen, payload.num_keywords, payload.lang, False, sent
+        doc,
+        payload.doc_id,
+        payload.kind,
+        chosen,
+        payload.num_keywords,
+        payload.lang,
+        False,
+        sent,
+        job=job,
     )
 
 

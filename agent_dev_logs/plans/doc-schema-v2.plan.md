@@ -1,5 +1,6 @@
 # Strategy — [atrium-project#84](https://github.com/ufal/atrium-project/issues/84) (doc-schema-v2): atrium-keyword-extract's part
 
+> _**Refreshed 2026-12-06 (evening)**: `llm_run.py` and `dm_run.py`, named below, are on the `research` branch since #21; the record contract is unchanged._
 > _**Refreshed 2026-11-30** (Status — 11-30: a failed extraction fails the call and the run; the paradata file names)._
 >
 > _**Refreshed 2026-11-29**: Status — 11-29 (the command line aligned with the service once more, #11; the skill branch, #12; in review)._
@@ -22,6 +23,8 @@
 > This file is this repository's slice only; its 11-11 version was written before the
 > issue existed. The section "2026-11-12" is the current reading; where the 11-11 text below differs, it is
 > superseded._
+
+**Status (2026-12-14)**: 🟡 **ARÚP's answers of 13 December (atrium-project#84), built here (not pushed): up to three terms a line (`TERMS_PER_LINE` 1–3), every term's IDs in every record and answer (`EMIT_CATEGORY_IDS=false` for a batch's own file only); `original_name` on both operations. The pins move after the hub merges. See DEVLOG 12-14.**
 
 **Status (2026-11-30)**: 🟡 **Prepared for v2.0.1-beta (not pushed): a YAKE or KeyBERT error fails the call (500) and the run's documents instead of giving an empty keyword list; paradata file names that cannot collide. See "Status — 11-30".**
 

@@ -5,12 +5,14 @@ Contains:
   • Compatibility shims for bitsandbytes and transformers 5.x.
   • MODEL_REGISTRY — extended with large-scale models for multi-GPU runs.
   • Configuration loader.
-  • Line-quality filter (_should_process_line) — bug-fixed empty-categ handling.
   • Model/tokenizer loader for the transformers backend (BnB 4-bit, AWQ, GGUF).
   • vLLM engine loader (load_vllm_engine) for high-throughput multi-GPU runs.
-  • Context-window builder (get_context_window).
   • Single-document processor for the transformers backend (process_document).
   • Batched single-document processor for the vLLM backend (process_document_vllm).
+
+Rows are read, filtered and framed by llm_client_shared (read_input_rows, should_process_line,
+get_context_window), which the service and the two batch clients use too: a record
+(``*.document.json``), a CSV and a TEITOK file are all inputs.
 
 Backend dispatch:
   • BACKEND=transformers  — uses HuggingFace Transformers + lmformatenforcer for
@@ -32,7 +34,6 @@ import os
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 import copy  # noqa: E402
-import csv  # noqa: E402
 import fnmatch  # noqa: E402
 import functools  # noqa: E402
 import gc  # noqa: E402
@@ -53,40 +54,21 @@ if _api_util_path not in _sys_tc.path:
 import transformers.tokenization_utils as _tu  # noqa: E402
 import transformers.tokenization_utils_base as _tub  # noqa: E402
 
-from api_util import teitok_read  # noqa: E402
 from api_util.teitok_read import doc_id_from_path  # noqa: E402
-from llm_client_shared import answer_dump  # noqa: E402,F401  (re-exported: llm_utils.answer_dump)
 
-
-def validate_llm_output(
-    result_json: str, EnrichmentModel: type, file_id: str, page_num: int, line_num: int
-) -> dict:
-    """
-    Pure helper to validate and sanitize LLM JSON output against a Pydantic model.
-    Extracted for unit testing independent of GPU inference.
-    """
-    from pydantic import ValidationError  # noqa: E402
-
-    try:
-        semantic_data = EnrichmentModel.model_validate_json(result_json)
-    except ValidationError:
-        try:
-            raw_dict = json.loads(result_json, strict=False)
-            if "confidence_score" in raw_dict:
-                try:
-                    val = float(raw_dict["confidence_score"])
-                    raw_dict["confidence_score"] = min(1.0, max(0.0, val))
-                except (ValueError, TypeError):
-                    pass
-            semantic_data = EnrichmentModel.model_validate(raw_dict)
-        except (json.JSONDecodeError, ValidationError) as exc:
-            raise ValueError(
-                f"[{file_id}] Persistent validation error P{page_num} L{line_num}: {exc}"
-            ) from exc
-
-    # The vocabulary's spellings, the further terms (#2) and the meta-text rule, as every path
-    # writes them (llm_client_shared.answer_dump).
-    return answer_dump(semantic_data)
+# The row reader, the quality filter, the context window and the lenient validation are the
+# shared copies, not duplicates kept in step by hand: the reader takes a record
+# (``*.document.json``) as well as a CSV and a TEITOK file, and the filter takes a record's
+# ``categ`` as final. The old private names stay, for the callers and tests that use them.
+from llm_client_shared import (  # noqa: E402
+    _coerce_int,
+    answer_dump,  # noqa: E402,F401  (re-exported: llm_utils.answer_dump)
+    get_context_window,
+    read_input_rows,
+    validate_llm_output,  # noqa: F401  (re-exported: llm_utils.validate_llm_output)
+)
+from llm_client_shared import row_quality as _row_quality  # noqa: E402
+from llm_client_shared import should_process_line as _should_process_line  # noqa: E402
 
 
 def _patch_tokenizer_compat() -> bool:
@@ -2342,153 +2324,10 @@ def load_vllm_engine(
 
 
 # ---------------------------------------------------------------------------
-# 7. Line-quality filter
+# 7.-8. Row reading, the line-quality filter and the context window are
+#       llm_client_shared's (imported at the top), so a line is read, filtered and
+#       framed the same way here as in the service and the two batch clients.
 # ---------------------------------------------------------------------------
-
-
-def _row_quality(row: dict) -> Optional[float]:
-    """The row's ``quality_score``, or None when it has none (a TEITOK row, a CSV without the
-    column). None means "unknown", not "worst": the quality bands below then do not apply."""
-    value = row.get("quality_score")
-    if value is None or str(value).strip() == "":
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
-
-
-def _should_process_line(
-    text: str,
-    categ: str,
-    quality_score: Optional[float],
-    include_non_text: bool,
-    min_char_count: int,
-    min_char_non_text: int,
-    min_alpha_ratio_non_text: float,
-) -> Tuple[bool, str]:
-
-    # Strict range-based decision matrix for categorization. Only for rows that carry a
-    # score: a TEITOK document or a plain text table has none, and treating that as 0.0
-    # turned every such row into "Trash" (issue atrium-nlp-enrich#38, round 4).
-    if quality_score is not None:
-        if quality_score < 0.40:
-            categ = "Trash"
-        elif quality_score < 0.70 and categ != "Trash":
-            categ = "Noisy"
-
-    if not text:
-        return False, "empty text"
-
-    if categ in _ALWAYS_SKIP_CATEG:
-        return False, f"categ={categ!r} (quality={quality_score})"
-
-    if categ == "Non-text":
-        if not include_non_text:
-            return False, "Non-text excluded by config"
-        char_count = len(text)
-        if char_count < min_char_non_text:
-            return False, f"Non-text too short ({char_count} < {min_char_non_text} chars)"
-        alpha_count = sum(c.isalpha() for c in text)
-        alpha_ratio = alpha_count / char_count if char_count else 0.0
-        if alpha_ratio < min_alpha_ratio_non_text:
-            return False, f"Non-text alpha ratio too low ({alpha_ratio:.2f})"
-        return True, ""
-
-    if not categ:
-        if len(text) < min_char_count:
-            return False, f"text too short ({len(text)} < {min_char_count} chars) [unknown categ]"
-        return True, ""
-
-    if len(text) < min_char_count:
-        return False, f"text too short ({len(text)} < {min_char_count} chars)"
-
-    return True, ""
-
-
-def read_input_rows(input_path: Path) -> list[dict]:
-    """Reads rows from a CSV or synthesizes lines from a TEITOK XML document."""
-    if input_path.name.lower().endswith(".teitok.xml"):
-        return [
-            {
-                "text": r["text"],
-                "page_num": str(r.get("page_num", "")),
-                "line_num": str(r.get("line_num", "")),
-                "categ": "",  # Falls back to plain text handling
-                "quality_score": None,  # unknown: TEITOK carries no line quality
-            }
-            for r in teitok_read.read_teitok_rows(str(input_path))
-        ]
-    with open(input_path, "r", encoding="utf-8") as f:
-        return list(csv.DictReader(f))
-
-
-# ---------------------------------------------------------------------------
-# 8. Context-window builder
-# ---------------------------------------------------------------------------
-
-
-def get_context_window(rows: List[dict], center_idx: int, window: int = 2) -> str:
-    """
-    Build a text snippet around ``rows[center_idx]`` for the LLM user prompt.
-
-    The target line is wrapped in ``<target_line>`` tags. Surrounding lines on
-    the same page (within ±``window``) are included as plain context. For
-    non-leading rows the first two non-noise document lines are prepended as a
-    global header so the model can anchor the archaeological context.
-    """
-    _NOISE_CATEG = {"Empty", "Trash", "Non-text"}
-
-    center_row = rows[center_idx]
-    center_page = center_row.get("page_num", center_row.get("page", None))
-    start = max(0, center_idx - window)
-    end = min(len(rows), center_idx + window + 1)
-
-    parts: List[str] = []
-
-    # Global document header (prepended for non-leading lines)
-    if center_idx > window + 2:
-        parts.append("--- GLOBAL DOCUMENT HEADER ---")
-        added = 0
-        for row in rows:
-            if row.get("categ", "").strip() not in _NOISE_CATEG:
-                pg = row.get("page_num", row.get("page", 0))
-                ln = row.get("line_num", row.get("line", 0))
-                parts.append(f"    [P{pg} L{ln}] {row.get('text', '').strip()}")
-                added += 1
-                if added >= 2:
-                    break
-
-    # Most recent section heading before the target line
-    current_section = "Unknown Section"
-    for i in range(center_idx - 1, -1, -1):
-        if rows[i].get("categ", "").strip() in {"Header", "Heading"}:
-            current_section = rows[i].get("text", "").strip()
-            break
-
-    parts.append(f"--- CURRENT SECTION: {current_section} ---")
-    parts.append("--- LOCAL CONTEXT WINDOW ---")
-
-    for i in range(start, end):
-        row = rows[i]
-        row_page = row.get("page_num", row.get("page", None))
-        categ = row.get("categ", "").strip()
-
-        if row_page != center_page and i != center_idx:
-            continue
-        if i != center_idx and categ in _NOISE_CATEG:
-            continue
-
-        text = row.get("text", "").strip()
-        pg = row_page
-        ln = row.get("line_num", row.get("line", 0))
-
-        if i == center_idx:
-            parts.append(f"<target_line> >>> [P{pg} L{ln}] {text} </target_line>")
-        else:
-            parts.append(f"    [P{pg} L{ln}] {text}")
-
-    return "\n".join(parts)
 
 
 # ---------------------------------------------------------------------------
@@ -2763,6 +2602,9 @@ def process_document(
         "skipped_filter": 0,
         "skipped_error": 0,
         "aborted": 0,
+        # Rows sent to the model: tells a model that was asked and located nothing from a
+        # document whose every row the filter dropped (llm_client_shared.classify_outcome).
+        "attempted": 0,
         "total_input_tokens": 0,
         "total_output_tokens": 0,
         "total_inference_seconds": 0.0,
@@ -2796,20 +2638,23 @@ def process_document(
     for i, row in pbar:
         inputs = output = None
         try:
-            try:
-                page_num = int(row.get("page_num", row.get("page", 0)))
-                line_num = int(row.get("line_num", row.get("line", 0)))
-            except (ValueError, TypeError):
-                stats["skipped_filter"] += 1
-                continue
+            # As llm_client_shared.enrich_rows reads a row: a blank or non-numeric page or line
+            # number is coerced, never a reason to drop the line, and a record's page keeps its
+            # own label ("iv") in the result.
+            page_num = _coerce_int(row.get("page_num", row.get("page", 0)))
+            line_num = _coerce_int(row.get("line_num", row.get("line", 0)))
+            page = row["page_label"] if row.get("page_label") else page_num
 
-            text_chunk = row.get("text", "").strip()
-            categ = row.get("categ", "").strip()
+            text_chunk = (row.get("text") or "").strip()
+            categ = (row.get("categ") or "").strip()
+            quality_score = _row_quality(row)
 
             should_process, _ = _should_process_line(
                 text_chunk,
                 categ,
-                _row_quality(row),
+                # A record's categ is final (llm_client_shared.record_rows); only other inputs
+                # are re-banded by their score.
+                None if row.get("from_record") else quality_score,
                 include_non_text,
                 min_char_count,
                 min_char_non_text,
@@ -2832,6 +2677,7 @@ def process_document(
                 },
             ]
 
+            stats["attempted"] += 1
             # --- Inference ---
             if is_gguf:
                 lp = LogitsProcessorList(
@@ -2986,10 +2832,10 @@ def process_document(
             enriched_lines.append(
                 {
                     "file_id": file_id,
-                    "page": page_num,
+                    "page": page,
                     "line": line_num,
                     "categ": categ,
-                    "quality_score": _row_quality(row),
+                    "quality_score": quality_score,
                     "original_text": text_chunk,
                     "enrichment": dump_data,
                 }
@@ -3119,6 +2965,8 @@ def process_document_vllm(
         "skipped_filter": 0,
         "skipped_error": 0,
         "aborted": 0,
+        # Rows submitted to the model (llm_client_shared.classify_outcome, as in process_document).
+        "attempted": 0,
         "total_input_tokens": 0,
         "total_output_tokens": 0,
         "total_inference_seconds": 0.0,
@@ -3136,20 +2984,19 @@ def process_document_vllm(
     # correlate outputs back to rows.
     qualifying: List[Dict[str, Any]] = []
     for i, row in enumerate(rows):
-        try:
-            page_num = int(row.get("page_num", row.get("page", 0)))
-            line_num = int(row.get("line_num", row.get("line", 0)))
-        except (ValueError, TypeError):
-            stats["skipped_filter"] += 1
-            continue
+        # Read as process_document reads a row (llm_client_shared.enrich_rows): coerced numbers,
+        # a record's own page label, a record's categ taken as final.
+        page_num = _coerce_int(row.get("page_num", row.get("page", 0)))
+        line_num = _coerce_int(row.get("line_num", row.get("line", 0)))
 
-        text_chunk = row.get("text", "").strip()
-        categ = row.get("categ", "").strip()
+        text_chunk = (row.get("text") or "").strip()
+        categ = (row.get("categ") or "").strip()
+        quality_score = _row_quality(row)
 
         should_process, _ = _should_process_line(
             text_chunk,
             categ,
-            _row_quality(row),
+            None if row.get("from_record") else quality_score,
             include_non_text,
             min_char_count,
             min_char_non_text,
@@ -3176,10 +3023,11 @@ def process_document_vllm(
             {
                 "row_index": i,
                 "page_num": page_num,
+                "page": row["page_label"] if row.get("page_label") else page_num,
                 "line_num": line_num,
                 "text_chunk": text_chunk,
                 "categ": categ,
-                "quality_score": _row_quality(row),
+                "quality_score": quality_score,
                 "messages": messages,
             }
         )
@@ -3207,6 +3055,7 @@ def process_document_vllm(
 
         batch = qualifying[batch_start : batch_start + batch_size]
         batch_num = batch_start // batch_size + 1
+        stats["attempted"] += len(batch)
 
         # Format prompts using the model's chat template. Passed as token ids: given text,
         # vLLM tokenises it with special tokens added, which doubles the BOS that the
@@ -3313,7 +3162,7 @@ def process_document_vllm(
             enriched_lines.append(
                 {
                     "file_id": file_id,
-                    "page": page_num,
+                    "page": item["page"],
                     "line": line_num,
                     "categ": item["categ"],
                     "quality_score": item["quality_score"],

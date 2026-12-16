@@ -730,7 +730,7 @@ def _write_rows(out_csv: Path, header: List[str], rows: list) -> None:
     """Write one keywords table. One that cannot be written raises ``OSError``: the document fails
     (D13). It used to print a warning, and the document counted as processed without its table."""
     with open(out_csv, "w", encoding="utf-8", newline="") as fh:
-        writer = csv.writer(fh)
+        writer = csv.writer(fh, lineterminator="\n")
         writer.writerow(header)
         writer.writerows(rows)
 
@@ -870,7 +870,15 @@ def write_keywords_record(
             for page, found in result["pages"]
         ],
     }
-    return llm.write_document_record(stem, None, out_dir, keywords=block, logger=logger)
+    # The record read is named once, as the input (main), not again as the baseline it was copied to.
+    return llm.write_document_record(
+        stem,
+        None,
+        out_dir,
+        keywords=block,
+        logger=logger,
+        log_input=not llm.same_record(source, out_dir, stem),
+    )
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -887,7 +895,7 @@ def _write_csv_row(output_file: str, doc_id: str, keywords: Keywords, num_keywor
         else:
             row.extend(["", ""])
     with open(output_file, "a", encoding="utf-8", newline="") as fh:
-        csv.writer(fh).writerow(row)
+        csv.writer(fh, lineterminator="\n").writerow(row)
 
 
 def _sort_csv_file(file_path: str) -> None:
@@ -924,7 +932,7 @@ def _sort_csv_file(file_path: str) -> None:
             header = next(reader)
             rows = sorted(reader, key=lambda r: r[0])
         with open(file_path, "w", encoding="utf-8", newline="") as fh:
-            w = csv.writer(fh)
+            w = csv.writer(fh, lineterminator="\n")
             w.writerow(header)
             w.writerows(rows)
     except Exception as exc:
@@ -1072,7 +1080,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     for i in range(1, args.num_keywords + 1):
         header.extend([f"kw-{i}", f"score-{i}"])
     with open(args.output_file, "w", encoding="utf-8", newline="") as fh:
-        csv.writer(fh).writerow(header)
+        csv.writer(fh, lineterminator="\n").writerow(header)
 
     def _head(p: Path) -> bytes:
         return p.read_bytes()[:4096] if p.suffix.lower() == ".xml" else b""
@@ -1178,7 +1186,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                                 args.num_keywords,
                             )
                             processed_count += 1
-                            _logger.add_input_files(result["path"])
+                            # A record is named once, as `atrium/document-json` (atrium-project#84).
+                            import llm_client_shared as llm
+
+                            llm.add_document_input(_logger, result["path"])
                             _logger.add_output_files(
                                 *[
                                     p
@@ -1226,6 +1237,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         raise
     finally:
         if Path(args.output_file).is_file():
+            # Sorted before it is recorded, so the paradata name the table as it is stored.
+            # With several workers the rows arrive in any order; the sort came after its SHA-512.
+            print("--- Sorting master results … ---")
+            _sort_csv_file(args.output_file)
             _logger.add_output_files(args.output_file)
         _note_keybert_limits(_logger, limit_counts)
         if failures and _logger.action_status != FAILED:
@@ -1233,8 +1248,6 @@ def main(argv: Optional[List[str]] = None) -> int:
             _logger.fail(f"{len(failures)} of {len(all_files)} document(s) failed")
         _logger.finalize(input_total=len(all_files))
 
-    print("--- Sorting master results … ---")
-    _sort_csv_file(args.output_file)
     print(
         f"--- Done. {processed_count}/{len(all_files)} documents processed. Output: {args.output_file} ---"
     )
