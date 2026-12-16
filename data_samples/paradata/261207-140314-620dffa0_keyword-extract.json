@@ -1,0 +1,98 @@
+{
+  "schema_version": "3.0",
+  "program": "keyword-extract",
+  "tool_version": "v2.0.2-beta",
+  "repository": "https://github.com/ufal/atrium-keyword-extract",
+  "runner_ref": "c15bfcae81649e05b89939c6e134d6ca9c07228a",
+  "docker_image": "",
+  "python_version": "3.11.4 (main, Jul 26 2023, 14:53:35) [GCC 11.3.0]",
+  "run_id": "261207-140314",
+  "run_uuid": "urn:uuid:620dffa0-f8b4-46eb-ae6c-7f4fb97e7af6",
+  "run_agent": "",
+  "action_status": "completed",
+  "start_time": "2026-12-07T14:03:14.582635+00:00",
+  "end_time": "2026-12-07T14:03:18.829731+00:00",
+  "duration_seconds": 4.247,
+  "config": {
+    "script": "keywords",
+    "kind": "statistical",
+    "method": "yake",
+    "lang": "cs",
+    "max_words": 3,
+    "num_keywords": 20,
+    "per_page": false
+  },
+  "parameters": {
+    "kind": "statistical",
+    "method": "yake",
+    "lang": "cs",
+    "max_words": 3,
+    "num_keywords": 20,
+    "per_page": false
+  },
+  "inputs": [
+    {
+      "name": "CTX000000003.conllu",
+      "sha512": "cf53880405d27817a38a6d51da512431bd8fd747635fc2bef62b1e8e005ff9389cd5e075da9329f3a2ce0d7384e64656a6405d624ffadf5a5d2f5d3d34c5a3b2",
+      "stored": false
+    },
+    {
+      "name": "CTX000000001.conllu",
+      "sha512": "a447a04607106949e202951b2a4a66d8715d327d0b3476b51ffc0f80bc12d531903dfedb0c2b2361fbfcdf332530bca855162aeeae9bfe2fab52b7b02557bc2a",
+      "stored": false
+    },
+    {
+      "name": "CTX000000002.conllu",
+      "sha512": "a321e2f2acd09b2b3956e51fff9ce742df69a947cbebfdcf861b86f5e6337c08ad9ea8bac8467e9577427f4f879938f08c33a11f8fb3b3998a5dde91f7801d98",
+      "stored": false
+    }
+  ],
+  "outputs": [
+    {
+      "name": "CTX000000003_keywords.csv",
+      "sha512": "62b1d55d714d26c89c96fada00fd1894e12358ed7f0d278855bc0c026cb7e54b1c2201d2661643ec29ba96b43094e522bf56b24da7981940a70bf28297ee4dc5",
+      "stored": false
+    },
+    {
+      "name": "CTX000000001_keywords.csv",
+      "sha512": "ff1b7f6884dc7e214e2408c5321096fa4bf64cebd61f857d39578a926a1d468bf96dca36fcecb03ed6a5d8eb17785abfedb12e62b3342a6ebca3ff20a8f077c3",
+      "stored": false
+    },
+    {
+      "name": "CTX000000002_keywords.csv",
+      "sha512": "e3beeecf9816088201e18736c001d5ad88856f333c61ccc3b7b1cb11ddad8f6b8c82ce52374a0a99d71be717bcc42d0ad4fa78b1c6a5bfbc2fc15ebbefbc81d4",
+      "stored": false
+    },
+    {
+      "name": "keywords_summary_y.csv",
+      "sha512": "906ac3615f3929f67c7823d119f375c995ff8a0c12f4842d8062d7deb1cd95321d032ab0258582def98fdacb6c7c0b0429976c3a99f1a6077868321dd80bd148",
+      "stored": false
+    }
+  ],
+  "components": [
+    {
+      "name": "yake",
+      "license": "AGPL-3.0",
+      "license_url": "https://www.gnu.org/licenses/agpl-3.0.html"
+    }
+  ],
+  "statistics": {
+    "input_files_total": 3,
+    "successfully_processed": 3,
+    "skipped_files": 0,
+    "output_counts_by_type": {
+      "csv_per_doc": 3,
+      "csv_summary_row": 3,
+      "csv_per_page": 0,
+      "document_json": 0
+    },
+    "performance_per_minute": {
+      "csv_per_doc": 42.3819,
+      "csv_summary_row": 42.3819,
+      "csv_per_page": 0.0,
+      "document_json": 0.0
+    }
+  },
+  "skipped_files_detail": [],
+  "limits": []
+}
