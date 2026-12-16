@@ -6,7 +6,7 @@ name: Docker Build & Publish
 # GITHUB_TOKEN never fired it.
 on:
   pull_request:
-    branches: [test, master]
+    branches: [test, master, research]  # research: tested and built, never published (only a merge into `test` or a tag publishes)
     # `closed` lets a merge into `test` publish the `:test` image (docker-tool.reusable.yml);
     # an unmerged close runs nothing.
     types: [opened, synchronize, reopened, closed]
@@ -30,7 +30,7 @@ jobs:
       contents: read
       packages: write
       security-events: write
-    uses: ufal/atrium-project/.github/workflows/docker-tool.reusable.yml@0ba471dfb305c6fc035687923c138d2b57433bd5  # v1
+    uses: ufal/atrium-project/.github/workflows/docker-tool.reusable.yml@616abc14603d649f090ce5aa4091292f8d7286a0  # v1
     secrets:
       # Explicit instead of `secrets: inherit` — the reusable declares and
       # needs only this one (#18). inherit handed it every repo secret.
@@ -43,7 +43,7 @@ jobs:
       hf-model-cache: false
       # base  -> ghcr.io/ufal/atrium-keyword-extract       (batch CLI, keywords.py)
       # api   -> ghcr.io/ufal/atrium-keyword-extract-api   (python -m service.api, $PORT)
-      # The `llm` target (the research LLM batch, GPU) is not built here and never published: compose
+      # The `llm` target (llm_run.py, local weights, GPU) is not built here and never published: compose
       # builds it locally (`kw-llm`), and llm-image.yml checks that it still builds, on dispatch.
       # Targets are passed through verbatim since the template fix — "base"
       # now genuinely builds the `AS base` stage, not the last one.

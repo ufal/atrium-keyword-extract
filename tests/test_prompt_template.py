@@ -839,7 +839,7 @@ def test_one_term_a_line_renders_no_ranked_block_and_no_further_terms():
     )
 
 
-@pytest.mark.parametrize("n", [2, 3, 5])
+@pytest.mark.parametrize("n", [2, 3])
 def test_ranked_terms_render_before_the_vocabulary_with_their_number(n):
     config = {pt.TERMS_PER_LINE_FLAG: str(n)}
     names = pt.selected_blocks(_blocks(), config)
@@ -873,7 +873,9 @@ def test_the_example_further_terms_are_vocabulary_labels():
     assert len(pt.EXAMPLE_ADDITIONAL_TERMS) >= 2
 
 
-@pytest.mark.parametrize("value", ["0", "6", "two", ""])
-def test_a_terms_per_line_outside_one_to_five_is_an_error(value):
+@pytest.mark.parametrize("value", ["0", "4", "5", "two", ""])
+def test_a_terms_per_line_outside_one_to_three_is_an_error(value):
+    """AMČR stores up to three terms a line (atrium-project#84, 13 December): 4 and 5, allowed
+    before, are refused."""
     with pytest.raises(pt.TemplateError, match="TERMS_PER_LINE"):
         pt.resolve_terms_per_line({pt.TERMS_PER_LINE_FLAG: value})

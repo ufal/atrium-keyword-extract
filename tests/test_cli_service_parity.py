@@ -41,7 +41,7 @@ RECORD = {
     "schema_version": "1.0",
     "record_type": "atrium-document",
     "doc_id": "CTX000000009",
-    "pages": [{"page": "1", "page_index": 1}, {"page": "iv", "page_index": 2}],
+    "pages": [{"page": "1", "page_index": 1}, {"page": "2", "page_index": 2}],
     "lines": [
         {
             "page": "1",
@@ -51,13 +51,13 @@ RECORD = {
         },
         {"page": "1", "line": 2, "text": "garbage ~~ ##", "categ": "Trash"},
         {
-            "page": "iv",
+            "page": "2",
             "line": 1,
             "text": "Zámek nad řekou, v příkopu nalezena středověká keramika.",
             "categ": "Clear",
         },
         {
-            "page": "iv",
+            "page": "2",
             "line": 2,
             "text": "Keramika z příkopu a základy kostela.",
             "categ": "Clear",
@@ -288,6 +288,19 @@ def test_both_refuse_what_they_do_not_read(tmp_path):
 
 def test_nothing_sent_is_a_422():
     assert client.post("/extract_keywords", data={"kind": "statistical"}).status_code == 422
+
+
+def test_the_record_read_is_named_once_on_the_cli(cli_out):
+    """atrium-project#84: a record input is the distribution `atrium/document-json`, named once by its
+    SHA-512. It used to be named twice: as the file `CTX000000009.document.json` and, again, as the
+    baseline the record writer opened."""
+    import hashlib
+
+    (written,) = list((cli_out / "paradata").glob("*.json"))
+    inputs = json.loads(written.read_text(encoding="utf-8"))["inputs"]
+    digest = hashlib.sha512(json.dumps(RECORD, ensure_ascii=False).encode("utf-8")).hexdigest()
+    assert [e["name"] for e in inputs if e["sha512"] == digest] == ["atrium/document-json"]
+    assert not [e for e in inputs if e["name"].endswith(".document.json")]
 
 
 def test_paradata_is_keyword_extracts_own_file_on_the_cli(cli_out):

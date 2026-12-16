@@ -325,3 +325,72 @@ def test_the_warmup_records_why_the_controlled_kind_is_unavailable(monkeypatch, 
     monkeypatch.setattr(api, "_controlled", {})
     api._warmup()
     assert reason in api._controlled["error"] and not api._controlled_ready()
+
+
+# ── the document's job crate (atrium-project#84 Q23) ─────────────────────────────────────
+
+
+def _job_with_an_earlier_step():
+    """A job crate already holding ocr-postprocess's run, as the record builder would return it."""
+    return atrium_rocrate.put_block(
+        atrium_rocrate.job_crate("AMCR-F-1"),
+        "ocr-postprocess",
+        [atrium_rocrate._sample_paradata()[0]],
+    )
+
+
+def test_extract_keywords_returns_the_job_crate_with_its_run_in_its_own_block(fake_keybert):
+    job = _job_with_an_earlier_step()
+    files = {
+        "document_json": ("r.document.json", json.dumps(_record()), "application/json"),
+        "paradata_job": ("AMCR-F-1.job.json", atrium_rocrate.to_json(job), "application/json"),
+    }
+    body = client.post("/extract_keywords", files=files, data={"method": "yake"}).json()
+    returned = body["paradata_job"]
+    assert sorted(atrium_rocrate.blocks_of(returned)) == ["keyword-extract", "ocr-postprocess"]
+    assert atrium_rocrate.check_update(job, returned, "keyword-extract") == []
+    (run,) = atrium_rocrate.blocks_of(returned)["keyword-extract"]
+    assert run["run_uuid"] == body["paradata"]["@id"]
+
+
+def test_the_text_endpoint_takes_the_job_crate_as_a_json_member():
+    job = _job_with_an_earlier_step()
+    body = client.post(
+        "/extract_keywords_text", json={"text": TEXT, "method": "yake", "paradata_job": job}
+    ).json()
+    assert atrium_rocrate.check_update(job, body["paradata_job"], "keyword-extract") == []
+    assert (
+        "paradata_job"
+        not in client.post("/extract_keywords_text", json={"text": TEXT, "method": "yake"}).json()
+    )
+
+
+def test_a_job_crate_that_is_not_one_is_refused_before_any_work(monkeypatch):
+    def no_work(*args, **kwargs):
+        raise AssertionError("the extraction ran on a refused request")
+
+    monkeypatch.setattr(api, "_run", no_work)
+    edited = json.loads(atrium_rocrate.to_json(_job_with_an_earlier_step()))
+    edited["@graph"][1]["name"] = "edited by hand"
+    files = {
+        "document_json": ("r.document.json", json.dumps(_record()), "application/json"),
+        "paradata_job": ("j.json", json.dumps(edited), "application/json"),
+    }
+    r = client.post("/extract_keywords", files=files)
+    assert r.status_code == 422 and r.json()["reason"] == "invalid_paradata_job"
+    r = client.post("/extract_keywords_text", json={"text": TEXT, "paradata_job": {"@graph": "x"}})
+    assert r.status_code == 422 and r.json()["reason"] == "invalid_paradata_job"
+
+
+def test_a_rerun_on_the_same_record_follows_the_policy(fake_keybert, monkeypatch):
+    files = {"document_json": ("r.document.json", json.dumps(_record()), "application/json")}
+
+    def call(job):
+        sent = dict(files, paradata_job=("j.json", atrium_rocrate.to_json(job), "application/json"))
+        return client.post("/extract_keywords", files=sent, data={"method": "yake"})
+
+    first = call(atrium_rocrate.job_crate("AMCR-F-1")).json()["paradata_job"]
+    assert len(atrium_rocrate.blocks_of(call(first).json()["paradata_job"])["keyword-extract"]) == 1
+    monkeypatch.setenv("ATRIUM_PARADATA_JOB_ON_RERUN", "fail")
+    refused = call(first)
+    assert refused.status_code == 409 and refused.json()["reason"] == "invalid_paradata_job"

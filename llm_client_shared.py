@@ -2,9 +2,12 @@
 llm_client_shared.py — the torch-free front-end of the controlled kind: the LLM over the AMČR and
 TEATER vocabularies, through an inference service rather than local weights.
 
-Shared by the service's controlled kind (``service/api.py``, ``kind=controlled|both``) and the
-two batch clients (``openrouter_client.py``, ``ollama_client.py``). Their dependency set is
-requirements_remote.txt: no torch, no transformers, no vLLM — the GPU path is ``llm_run.py``.
+Shared by the service's controlled kind (``service/api.py``, ``kind=controlled|both``), the
+two batch clients (``openrouter_client.py``, ``ollama_client.py``) and the local-weights runner
+(``llm_run.py``). The first three need requirements_remote.txt only: no torch, no transformers, no
+vLLM. ``llm_run.py`` adds the GPU stack (requirements_llm.txt, ``llm_utils.py``) for the decoding
+alone; it reads, filters and frames the lines, builds the prompt and the schema, attaches the ids
+and writes the record with the functions below.
 
 What it shares with that GPU path, and how:
 
@@ -146,13 +149,38 @@ _PATH_KEYS = frozenset(
 )
 
 
-def paradata_config(config: Dict[str, str]) -> Dict[str, Any]:
+#: The llm_config.txt settings only llm_run.py reads: the model it loads (MODEL_KEY, from
+#: llm_utils.MODEL_REGISTRY) and how it runs it. A batch client's run uses none of them, so its
+#: paradata do not name them.
+LOCAL_WEIGHTS_KEYS = frozenset(
+    {
+        "MODEL_KEY",
+        "BACKEND",
+        "PREFILL_CHUNK_SIZE",
+        "REUSE_PROMPT_CACHE",
+        "TENSOR_PARALLEL_SIZE",
+        "GPU_MEMORY_UTILIZATION",
+        "VLLM_BATCH_SIZE",
+        "MAX_MODEL_LEN",
+        "CPU_OFFLOAD_GB",
+        "GUIDED_DECODING_BACKEND",
+        "ENABLE_PREFIX_CACHING",
+    }
+)
+
+
+def paradata_config(config: Dict[str, str], *, local_weights: bool = False) -> Dict[str, Any]:
     """``config`` as a run's paradata records it: the settings only (atrium-project#84 decision
     1(c)), without its credentials (:func:`redact_secrets`) and without its file and folder settings
     (:data:`_PATH_KEYS`): the files a run reads and writes are its inputs and outputs, by file name and
-    SHA-512 (:func:`run_input_files`, ``ParadataLogger.add_input_files``)."""
+    SHA-512 (:func:`run_input_files`, ``ParadataLogger.add_input_files``). The settings of the
+    local-weights runner (:data:`LOCAL_WEIGHTS_KEYS`) are recorded only for its own runs
+    (``local_weights=True``, llm_run.py)."""
     return {
-        key: value for key, value in redact_secrets(config).items() if key.upper() not in _PATH_KEYS
+        key: value
+        for key, value in redact_secrets(config).items()
+        if key.upper() not in _PATH_KEYS
+        and (local_weights or key.upper() not in LOCAL_WEIGHTS_KEYS)
     }
 
 
@@ -652,9 +680,9 @@ def build_schema(
     atrium-keyword-extract#2), up to ``terms_per_line - 1`` more, the more relevant first, as
     ``additional_categories``. ``category_names()`` gives them in that order, each once.
 
-    ``variants_in_enum``: the GPU path (``llm_run``) decodes under the enum, so the case variants
-    and the accepted composite halves go into it; the clients and the service accept them after
-    the reply instead (below).
+    ``variants_in_enum``: the local-weights path (``llm_run``) decodes under the enum, so the case
+    variants and the accepted composite halves go into it; the clients and the service accept
+    them after the reply instead (below).
     """
     _assert_vocabulary_reached_the_model(term_names)
 
@@ -961,7 +989,10 @@ def attach_category_ids(
     ``teater_category_ids`` is looked up under the label the model selected, which may carry
     a qualifier; the label is then rewritten to its bare form, so a qualifier never leaves
     this stage. A source label that carries brackets of its own (``"GPS (navigační systém)"``)
-    is not in ``strip_map`` and stays as it is. ``emit_ids=False`` is ``EMIT_CATEGORY_IDS=false``.
+    is not in ``strip_map`` and stays as it is. ``emit_ids=False`` leaves the IDs out; no path that
+    writes a record passes it (atrium-project#84, 13 December: every term with its concept IDs), and
+    ``EMIT_CATEGORY_IDS=false`` drops them from a batch's own result file only
+    (``without_category_ids``).
 
     The further terms (``additional_categories``, atrium-keyword-extract#2) get the same
     treatment, in order, with ``additional_category_ids`` one list per term. A further term that
@@ -1000,6 +1031,27 @@ def attach_category_ids(
         enrichment["additional_categories"] = labels[1:]
         if emit_ids:
             enrichment["additional_category_ids"] = id_lists[1:]
+
+
+#: The enrichment fields that carry concept IDs (`teater_category_ids`, `additional_category_ids`).
+CATEGORY_ID_FIELDS = ("teater_category_ids", "additional_category_ids")
+
+
+def without_category_ids(results: List[dict]) -> List[dict]:
+    """`results` as a batch writes them to its own result file under ``EMIT_CATEGORY_IDS=false``:
+    copies whose ``enrichment`` lacks the concept IDs. The results themselves keep them, so a
+    record written from them always carries every term's IDs: AMČR stores up to three terms a
+    line, each with its concept IDs (atrium-project#84, 13 December)."""
+    out = []
+    for result in results:
+        copy = dict(result)
+        enrichment = result.get("enrichment")
+        if isinstance(enrichment, dict):
+            copy["enrichment"] = {
+                k: v for k, v in enrichment.items() if k not in CATEGORY_ID_FIELDS
+            }
+        out.append(copy)
+    return out
 
 
 def _record_key(ids: IdList) -> frozenset:
@@ -1598,6 +1650,30 @@ PROGRAM = "keyword-extract"
 
 #: The AMČR distribution name of the record (paradata 3.0 inputs and outputs, atrium-project#84).
 RECORD_DISTRIBUTION = "atrium/document-json"
+
+
+def add_document_input(logger: Any, path: Any) -> bool:
+    """Name one document a command line read (atrium-project#84): a record (``*.document.json``) as
+    the distribution it is, ``atrium/document-json``, by SHA-512; any other file by its file name
+    and SHA-512 (``add_input_files``, decision 1). True for a record. A record used to be named
+    twice: once as a file and once as the record version read."""
+    path = Path(path)
+    if is_record_input(path):
+        logger.add_input(RECORD_DISTRIBUTION, path=str(path), media_type="application/json")
+        return True
+    logger.add_input_files(path)
+    return False
+
+
+def same_record(read: Any, record_dir: Any, doc_id: str) -> bool:
+    """Whether the document a run read is, byte for byte, the baseline :func:`write_document_record`
+    opens in ``record_dir`` for ``doc_id``: then that version is named once (``log_input=False``)."""
+    from atrium_document import FILE_SUFFIX
+
+    read, baseline = Path(read), Path(record_dir) / f"{doc_id}{FILE_SUFFIX}"
+    if not (is_record_input(read) and read.is_file() and baseline.is_file()):
+        return False
+    return read.resolve() == baseline.resolve() or read.read_bytes() == baseline.read_bytes()
 
 
 def write_document_record(

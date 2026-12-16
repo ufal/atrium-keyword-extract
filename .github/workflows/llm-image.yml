@@ -1,10 +1,11 @@
-# atrium-keyword-extract — the research LLM image, checked on demand
+# atrium-keyword-extract — the local-weights image, checked on demand
 #
-# The `llm` target (the LLM batch, llm_run.py, GPU) is off the release line (atrium-project#67 R7): no pull request,
-# merge or tag builds or publishes it, and compose builds it locally (`kw-llm`). Dispatched from a branch, this
-# workflow checks that the target still builds: docker-tool.reusable.yml runs the tests and builds the image, and
-# pushes nothing, because it publishes only on a version tag, a release or a merge into `test`. Dispatched on a
-# tag, the job does not run, so it can never publish an `-llm` image.
+# The `llm` target (llm_run.py, the controlled kind on a model's local weights, GPU) is off the release
+# line (atrium-project#67 R7): no pull request, merge or tag builds or publishes it, and compose builds it
+# locally (`kw-llm`). Dispatched from a branch, this workflow checks that the target still builds:
+# docker-tool.reusable.yml runs the tests and builds the image, and pushes nothing, because it publishes only
+# on a version tag, a release or a merge into `test`. Dispatched on a tag, the job does not run, so it can
+# never publish an `-llm` image.
 
 name: LLM Image (on demand)
 
@@ -25,7 +26,7 @@ jobs:
       contents: read
       packages: write
       security-events: write
-    uses: ufal/atrium-project/.github/workflows/docker-tool.reusable.yml@0ba471dfb305c6fc035687923c138d2b57433bd5  # v1
+    uses: ufal/atrium-project/.github/workflows/docker-tool.reusable.yml@616abc14603d649f090ce5aa4091292f8d7286a0  # v1
     secrets:
       CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
     with:
@@ -37,4 +38,5 @@ jobs:
       build-targets: '["llm"]'
       # A batch CLI, never probed as a server (see docker.yml).
       probe-targets: '[]'
+      # The same count as docker.yml's test job.
       max-skips: 7

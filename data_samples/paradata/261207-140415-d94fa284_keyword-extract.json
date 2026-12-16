@@ -1,0 +1,115 @@
+{
+  "schema_version": "3.0",
+  "program": "keyword-extract",
+  "tool_version": "v2.0.2-beta",
+  "repository": "https://github.com/ufal/atrium-keyword-extract",
+  "runner_ref": "c15bfcae81649e05b89939c6e134d6ca9c07228a",
+  "docker_image": "",
+  "python_version": "3.11.4 (main, Jul 26 2023, 14:53:35) [GCC 11.3.0]",
+  "run_id": "261207-140415",
+  "run_uuid": "urn:uuid:d94fa284-6574-4826-b9b0-5814ce6331a5",
+  "run_agent": "",
+  "action_status": "completed",
+  "start_time": "2026-12-07T14:04:15.353085+00:00",
+  "end_time": "2026-12-07T14:04:41.902971+00:00",
+  "duration_seconds": 26.55,
+  "config": {
+    "script": "keywords",
+    "kind": "statistical",
+    "method": "keybert",
+    "lang": "cs",
+    "max_words": 3,
+    "num_keywords": 20,
+    "per_page": false,
+    "keybert_model": "paraphrase-multilingual-MiniLM-L12-v2",
+    "mmr": true,
+    "diversity": 0.5,
+    "batch_size": 16
+  },
+  "parameters": {
+    "kind": "statistical",
+    "method": "keybert",
+    "lang": "cs",
+    "max_words": 3,
+    "num_keywords": 20,
+    "per_page": false,
+    "keybert_model": "paraphrase-multilingual-MiniLM-L12-v2",
+    "mmr": true,
+    "diversity": 0.5
+  },
+  "inputs": [
+    {
+      "name": "CTX000000001.conllu",
+      "sha512": "a447a04607106949e202951b2a4a66d8715d327d0b3476b51ffc0f80bc12d531903dfedb0c2b2361fbfcdf332530bca855162aeeae9bfe2fab52b7b02557bc2a",
+      "stored": false
+    },
+    {
+      "name": "CTX000000002.conllu",
+      "sha512": "a321e2f2acd09b2b3956e51fff9ce742df69a947cbebfdcf861b86f5e6337c08ad9ea8bac8467e9577427f4f879938f08c33a11f8fb3b3998a5dde91f7801d98",
+      "stored": false
+    },
+    {
+      "name": "CTX000000003.conllu",
+      "sha512": "cf53880405d27817a38a6d51da512431bd8fd747635fc2bef62b1e8e005ff9389cd5e075da9329f3a2ce0d7384e64656a6405d624ffadf5a5d2f5d3d34c5a3b2",
+      "stored": false
+    }
+  ],
+  "outputs": [
+    {
+      "name": "CTX000000001_keywords.csv",
+      "sha512": "fc0c8ef3e888411496df1da484e35f173dbb8dea5038b01b1e993c35ba51554c9022407a8ad07b67d1e5fe7b72f8170ec7a68c6dd776fab3758e25d9cad1f570",
+      "stored": false
+    },
+    {
+      "name": "CTX000000002_keywords.csv",
+      "sha512": "7c3be3bc49791ae8acfbc590f0228acb1be944c895ec420e9ad330583ac163f940cf8eee12fd23ee757cfaccb7912826805f545ac11a4e6f0d840d5b99d89f90",
+      "stored": false
+    },
+    {
+      "name": "CTX000000003_keywords.csv",
+      "sha512": "366ed31e1ca384d42982ffacda76cb11c6337eae53d1bf241089daab90e1b25aec40a043c4e8de01d417e17fc38ce4753b1f033c40bc7df94cee8671a024c6d0",
+      "stored": false
+    },
+    {
+      "name": "keywords_summary_kb.csv",
+      "sha512": "d2aa2c2f315367954e1a663bb1b50f80721cec6d9aa68289d7c44ae7af217b2903745ee92cb31022ef99caa4a40b78448d72dad92ab701778a5d1ea9a573447c",
+      "stored": false
+    }
+  ],
+  "components": [
+    {
+      "name": "keybert",
+      "license": "MIT",
+      "license_url": "https://opensource.org/license/mit/"
+    },
+    {
+      "name": "sentence_transformers",
+      "license": "Apache-2.0",
+      "license_url": "https://www.apache.org/licenses/LICENSE-2.0"
+    },
+    {
+      "name": "keybert_model",
+      "license": "Apache-2.0",
+      "license_url": "https://www.apache.org/licenses/LICENSE-2.0"
+    }
+  ],
+  "statistics": {
+    "input_files_total": 3,
+    "successfully_processed": 3,
+    "skipped_files": 0,
+    "output_counts_by_type": {
+      "csv_per_doc": 3,
+      "csv_summary_row": 3,
+      "csv_per_page": 0,
+      "document_json": 0
+    },
+    "performance_per_minute": {
+      "csv_per_doc": 6.7797,
+      "csv_summary_row": 6.7797,
+      "csv_per_page": 0.0,
+      "document_json": 0.0
+    }
+  },
+  "skipped_files_detail": [],
+  "limits": []
+}

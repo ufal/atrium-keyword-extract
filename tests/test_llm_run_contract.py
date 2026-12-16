@@ -1,5 +1,6 @@
 """
-tests/test_llm_run_contract.py — llm_run.py's calls into llm_utils.py, checked without torch.
+tests/test_llm_run_contract.py — llm_run.py's calls into llm_utils.py and llm_client_shared.py,
+checked without torch.
 
 test_llm_run.py and test_llm_utils.py import the engine, so they skip wherever torch and
 transformers are missing, and that is every CI lane: the fast lane has neither, and
@@ -131,3 +132,64 @@ def test_a_run_that_exits_1_marks_its_paradata_failed_before_finalising():
     ]
     assert guarded, "no `if failed_docs: logger.fail(...)` in llm_run.main"
     assert all(node.lineno < finalize.lineno for node in guarded)
+
+
+def test_every_call_into_the_shared_record_code_binds_to_its_signature():
+    """The runner writes the record with the batch clients' functions (llm_client_shared): a call
+    that no longer binds would fail every document, so it is checked here, where torch is not
+    needed."""
+    run = _tree("llm_run.py")
+    functions = {
+        node.name: node
+        for node in _tree("llm_client_shared.py").body
+        if isinstance(node, ast.FunctionDef)
+    }
+    imported = {
+        alias.name
+        for node in run.body
+        if isinstance(node, ast.ImportFrom) and node.module == "llm_client_shared"
+        for alias in node.names
+    } & set(functions)
+
+    checked, problems = set(), []
+    for call in _calls(run, imported):
+        if any(isinstance(a, ast.Starred) for a in call.args) or any(
+            k.arg is None for k in call.keywords
+        ):
+            continue
+        checked.add(call.func.id)
+        problems += [
+            f"llm_run.py:{call.lineno} {call.func.id}(): {p}"
+            for p in _binding_problems(call, functions[call.func.id])
+        ]
+
+    assert {
+        "write_document_record",
+        "contributes_document_record",
+        "classify_outcome",
+        "add_document_input",
+        "same_record",
+        "excluded_prompt_themes",
+        "prompt_contradictions",
+    } <= checked
+    assert not problems, problems
+
+
+def test_the_runner_decodes_under_the_variants_and_the_clients_do_not():
+    """``variants_in_enum=True`` only where the answer is constrained while it is written."""
+    shared = _tree("llm_client_shared.py")
+    (fn,) = [n for n in shared.body if isinstance(n, ast.FunctionDef) and n.name == "build_schema"]
+    assert "variants_in_enum" in [a.arg for a in fn.args.args]
+    run_calls = [
+        c
+        for c in ast.walk(_tree("llm_run.py"))
+        if isinstance(c, ast.Call) and ast.unparse(c.func) == "_shared_build_schema"
+    ]
+    assert run_calls and all(
+        any(k.arg == "variants_in_enum" and ast.unparse(k.value) == "True" for k in c.keywords)
+        for c in run_calls
+    )
+    for client in ("openrouter_client.py", "ollama_client.py", "service/api.py"):
+        for c in ast.walk(_tree(client)):
+            if isinstance(c, ast.Call) and ast.unparse(c.func).endswith("build_schema"):
+                assert all(k.arg != "variants_in_enum" for k in c.keywords), client

@@ -11,9 +11,14 @@
 | `DOC_LINE_CATEG/`                                  | ocr-postprocess's line tables of the same documents (`<doc>.csv`), read as plain text                                         |
 | `KW_PER_DOC_Y/`, `KW_PER_DOC_KB/`, `KW_PER_DOC_L/` | statistical keywords per document with YAKE, KeyBERT and the legacy method                                                    |
 | `keywords_summary_y.csv`, `_kb.csv`, `_l.csv`      | the same keywords, one row per document                                                                                       |
+| `paradata/`                                        | the paradata 3.0 files of the three runs over `UDP/` that made these keyword tables, one per method                           |
 | `KW_PER_DOC_LLM_*/`                                | the controlled kind's research runs, one folder per language model (`<doc>_enriched.json`)                                    |
 | `taxonomy_config.json`, `taxonomy_overrides.json`  | how the vocabulary is nested into a tree                                                                                      |
 | `vocab/`                                           | the AMČR and TEATER vocabularies (flat lists, nested trees, SKOS) and the build's review sheets ([RUNBOOK](vocab/RUNBOOK.md)) |
+
+**On the `research` branch** since 2.1.0-beta: the 22 GPU model runs `KW_PER_DOC_LLM_*` (`llm_run.py`'s keywords per
+document), the vocabulary review and corpus sheets with the two decision packages in `vocab/`, and
+`vocab/dedup_candidates.csv` ([`data_samples/` there](https://github.com/ufal/atrium-keyword-extract/tree/research/data_samples)).
 
 The record in `RECORD/` is the synthetic one-page document the hub's end-to-end test runs, as nlp-enrich writes it.
 Extract its keywords with the service started as in the [README](../README.md#quick-start):
