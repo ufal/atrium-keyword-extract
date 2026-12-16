@@ -21,11 +21,12 @@
 #
 # Small  (≤14 B, transformers backend):
 #   qwen-3.5-9b-it  |  qwen3-8b  |  qwen3-14b  |  gemma-3-12b-it  |  gemma-4-12b-it
-#   granite-4.1-8b  |  qwen2.5-7b
+#   granite-4.1-8b  |  qwen2.5-7b  |  prelude-9b-sft
 #   The ~58k-token prompt's KV cache comes on top of the weights: 2 GPUs of 24 GB.
 #   qwen3-8b, qwen3-14b and qwen2.5-7b are trained to 32k tokens; the registry turns on
 #   the YaRN scaling Qwen documents for their 128k window (off in the checkpoints).
-#   Granite 4.1 is the one family here that lists Czech among its languages.
+#   Granite 4.1, EuroLLM and OpenEuroLLM's Prelude (Dec 2026, Qwen3 architecture, 262k
+#   window, thinking off) list Czech among their languages.
 #
 # Small, vLLM backend:
 #   qwen2.5-14b-awq          — AWQ runs natively in vLLM; tp=2 on 24 GB cards; YaRN as above
@@ -33,6 +34,9 @@
 #
 # Mid    (≤31 B, transformers backend, BnB 4-bit over 2 GPUs of 24 GB):
 #   qwen-3.6-27b-it  |  qwen-3.8-27b-it  |  gemma-4-31b-it  |  granite-4.1-30b
+#   eurollm-22b-it-2512      — EuroLLM 22B Instruct (gated). Its 32k window holds the AMČR
+#                               vocabulary alone (`llm_run.py --vocab amcr`); TEATER and the
+#                               union would be cut to fit it.
 #
 # Pre-quantized, vLLM backend, 2 GPUs of 24 GB (tp=2):
 #   gemma-4-31b-it-qat       — Google's 4-bit (QAT) Gemma 4 31B, 19.8 GB

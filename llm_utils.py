@@ -453,6 +453,10 @@ _patch_tokenizer_compat()
 #                         (Gemma 4, Qwen3.5/3.6) runs text-only, without
 #                         reserving memory for images.
 #   max_quant_ratio     — Override for _verify_quantization_effective threshold.
+#   no_think            — The chat template has Qwen3's thinking switch: answer without a
+#                         reasoning block (``/no_think`` and ``enable_thinking=False``), as for
+#                         every key with "qwen3" or "qwen-3." in it. For a Qwen3-architecture
+#                         model under another name (OpenEuroLLM Prelude).
 #   weight_footprint_gb — Approx. serving-weight size in GB as stored on HF
 #                         (pre-quantized checkpoints: their real file size).
 #                         Last-resort source for CPU_OFFLOAD_GB=auto sizing —
@@ -633,6 +637,27 @@ MODEL_REGISTRY: Dict[str, Dict] = {
             "vllm_batch_size": 16,
         },
     },
+    "prelude-9b-sft": {
+        "hf_id": "openeurollm/prelude-sft-v0.1",
+        "context_window": 262144,
+        "trust_remote_code": False,
+        "torch_dtype": torch.bfloat16,
+        "hf_token_required": False,
+        "weight_footprint_gb": 18,
+        "no_think": True,
+        "notes": (
+            "OpenEuroLLM Prelude 9B SFT v0.1 (Dec 2026): Qwen3 architecture, 35 European "
+            "languages with Czech, a native 262k window, /think and /no_think modes. bf16 over "
+            "two 24 GB GPUs; the ~58k-token prompt's KV cache is ~9 GB."
+        ),
+        "inference_defaults": {
+            "backend": "transformers",
+            "tensor_parallel_size": 1,
+            "gpu_memory_utilization": 0.90,
+            "max_model_len": None,
+            "vllm_batch_size": 16,
+        },
+    },
     "qwen2.5-14b-awq": {
         "hf_id": "Qwen/Qwen2.5-14B-Instruct-AWQ",
         "context_window": 131072,
@@ -772,6 +797,27 @@ MODEL_REGISTRY: Dict[str, Dict] = {
         "notes": (
             "IBM Granite 4.1 30B (Apr 2026): Czech is among its 12 listed languages. Dense; "
             "BnB 4-bit over two 24 GB GPUs."
+        ),
+        "inference_defaults": {
+            "backend": "transformers",
+            "tensor_parallel_size": 1,
+            "gpu_memory_utilization": 0.90,
+            "max_model_len": None,
+            "vllm_batch_size": 16,
+        },
+    },
+    "eurollm-22b-it-2512": {
+        "hf_id": "utter-project/EuroLLM-22B-Instruct-2512",
+        "context_window": 32768,
+        "trust_remote_code": False,
+        "torch_dtype": torch.bfloat16,
+        "hf_token_required": True,
+        "weight_footprint_gb": 45,
+        "load_in_4bit": True,
+        "notes": (
+            "EuroLLM 22B Instruct 2512: all 24 EU languages with Czech. Dense; BnB 4-bit over "
+            "two 24 GB GPUs. Its 32k window holds the AMCR vocabulary (~1,000 terms) but not "
+            "TEATER or the union, which a run would cut. Gated model."
         ),
         "inference_defaults": {
             "backend": "transformers",
@@ -2344,12 +2390,15 @@ def _format_chat_prompt(
     Apply the model's chat template to a list of messages and return the
     formatted prompt string.
 
-    For Qwen3 / Qwen3.5 / Qwen3.6 models, thinking mode is suppressed via
-    ``/no_think`` in the user message and ``enable_thinking=False`` in the
-    template call (falls back gracefully if the tokenizer does not support
-    the kwarg).
+    For Qwen3 / Qwen3.5 / Qwen3.6 models, and for any registry entry flagged
+    ``no_think`` (a Qwen3-architecture model under another name), thinking mode
+    is suppressed via ``/no_think`` in the user message and
+    ``enable_thinking=False`` in the template call (falls back gracefully if the
+    tokenizer does not support the kwarg).
     """
-    is_qwen3 = any(k in model_key.lower() for k in ("qwen3", "qwen-3."))
+    is_qwen3 = any(k in model_key.lower() for k in ("qwen3", "qwen-3.")) or bool(
+        MODEL_REGISTRY.get(model_key, {}).get("no_think")
+    )
 
     if is_qwen3:
         # Work on copies to avoid mutating the caller's list

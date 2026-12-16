@@ -599,3 +599,44 @@ def test_bf16_moe_entries_point_to_a_quantised_checkpoint(key, variant):
     assert variant in MODEL_REGISTRY[key]["notes"]
     assert MODEL_REGISTRY[variant]["hf_id"] != MODEL_REGISTRY[key]["hf_id"]
     assert not MODEL_REGISTRY[key].get("load_in_4bit")  # vLLM ignores it, and has no BnB
+
+
+class _TemplateSpy:
+    """A tokenizer whose chat template records what it was given."""
+
+    def __init__(self):
+        self.calls = []
+
+    def apply_chat_template(self, messages, **kwargs):
+        self.calls.append((messages, kwargs))
+        return messages[-1]["content"]
+
+
+@pytest.mark.parametrize(
+    "key, thinking_off",
+    [("prelude-9b-sft", True), ("qwen-3.8-27b-it", True), ("eurollm-22b-it-2512", False)],
+)
+def test_the_thinking_switch_follows_the_key_or_the_registry_flag(key, thinking_off):
+    """Prelude is a Qwen3-architecture model without "qwen3" in its key: its registry flag
+    turns the thinking block off as the key does for Qwen (atrium-keyword-extract#2)."""
+    spy = _TemplateSpy()
+    messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "line"}]
+    rendered = llm_utils._format_chat_prompt(messages, spy, key)
+    assert messages[-1]["content"] == "line"  # the caller's list is left alone
+    assert rendered.endswith("/no_think") is thinking_off
+    assert ("enable_thinking" in spy.calls[0][1]) is thinking_off
+
+
+def test_the_december_2026_entries_fit_two_a30s_on_transformers():
+    """EuroLLM 22B (gated, 32k: the AMČR vocabulary alone fits) and Prelude 9B (262k): the
+    transformers backend, EuroLLM in BnB 4-bit, Prelude flagged for its thinking switch."""
+    eurollm = MODEL_REGISTRY["eurollm-22b-it-2512"]
+    prelude = MODEL_REGISTRY["prelude-9b-sft"]
+    for key in ("eurollm-22b-it-2512", "prelude-9b-sft"):
+        infer, _ = llm_utils.get_inference_defaults(key, {})
+        assert infer["BACKEND"] == "transformers", key
+    assert eurollm["context_window"] == 32768
+    assert eurollm["hf_token_required"] and eurollm["load_in_4bit"]
+    assert not eurollm.get("no_think")
+    assert prelude["context_window"] == 262144 and prelude["no_think"]
+    assert not prelude.get("load_in_4bit") and not prelude["hf_token_required"]
