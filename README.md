@@ -97,7 +97,9 @@ without making them wrong (atrium-project#84, 13 December). The details, and the
 In the AMČR pipeline keyword-extract follows nlp-enrich and reads the record it leaves: the text of the record's
 lines and, for KER, each line's lemma. nlp-enrich gives a line one lemma, that of its head word, so KER counts fewer
 lemmas in a record than in nlp-enrich's CoNLL-U or TEITOK file. keyword-extract writes the record's `keywords` and
-`enrichment` blocks, which nlp-enrich's `/project_record` can carry into the TEITOK header. The vocabulary build is
+`enrichment` blocks, which nlp-enrich's `/project_record` can carry into the TEITOK header. The first pilot run uses
+the statistical keywords only, so no language-model backend is needed for it
+([atrium-project#77](https://github.com/ufal/atrium-project/issues/77), 17 December). The vocabulary build is
 also released as `atrium-vocabulary-<version>.zip`, which the translator and the end-to-end tests read. The whole
 route: the hub's [Pipelines](https://ufal.github.io/atrium-project/pipelines/#the-route-through-the-pipeline) page and
 this tool's [workflow page](https://ufal.github.io/atrium-project/workflows/keyword-extract/). Its SSH Open

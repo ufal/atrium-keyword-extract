@@ -223,6 +223,14 @@ atrium-project#84 round 8 (comment 3's update): `forms` gone, decode verdicts ap
 - `atrium_paradata.py`: byte-identical to the hub's canonical module with `ParadataLogger.file_stem`; two runs in one
   second wrote one paradata file before. The hub-ref pin moves after the hub's PR merges.
 
+## Status — 12-17: v1b statistical keywords; the re-vendor
+
+- **atrium-project#77 (motyc, 12-17):** the first pilot run (v1b) uses statistical keywords only, so the local-weights
+  runner (`llm_run.py`) is not needed yet; it stays in the release as ARÚP asked on 12-13. The README says so.
+- **Re-vendored:** `atrium_assemble.py` and its test (aiscr-docs-pipeline#13), with the `ruff.toml` lines.
+- **`research`:** #36 merged 12-16 with its Docker smoke red on Docker Hub's rate limit (HTTP 429), before any build;
+  a re-run of the failed jobs shows it green.
+
 ## Depends on
 
 _(11-19: the hub tasks are on `test`; Q6 still waits for the meeting.)_

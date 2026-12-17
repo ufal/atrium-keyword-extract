@@ -1849,3 +1849,18 @@ Documentation only; no code, test or configuration change.
   an "unidentified" ATR run (aiscr-docs-pipeline#13).
 * **Release row:** `CONTRIBUTING.md`'s `v2.1.0-beta` row names the docproc 1.1 and ATR work.
 * **Not pushed;** the hub pins move with the copies once the hub commit exists.
+
+## 2026-12-16 — #35 merged: the spec re-exported; the research sync #36
+
+* **Merged** into `test` and `master` at 19:53 (`fec792d`): `service/openapi.json` re-exported for #121's record schema;
+  every check green. **#36** (`research-prepare` → `research`, 20:24): the research sync and #2's experiment setup; its
+  two Docker smoke jobs failed on Docker Hub's rate limit (HTTP 429 pulling `moby/buildkit`), before any build.
+
+## 2026-12-17 — the round `test-schema-adapt`: the re-vendor; v1b statistical
+
+* **Re-vendored:** `atrium_assemble.py` and `tests/test_atrium_assemble.py`, the pipeline's assemble step that AMČR's
+  worker imports (ARUP-CAS/aiscr-docs-pipeline#13), registered in `ruff.toml`. Not used by this tool; the test's
+  schema check is not defined here (no docproc schema), so no skip is added. The pins move with
+  `scripts/pin_hub_reusables.py` once the hub's pull request merges and `v1` moves.
+* **Docs:** the README says the first pilot run uses the statistical keywords only (atrium-project#77, 12-17).
+* **Not pushed.**
