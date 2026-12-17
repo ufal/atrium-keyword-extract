@@ -29,8 +29,9 @@ def _load_table():
 
 @pytest.fixture
 def sweep(tmp_path):
-    """Two models on `amcr`: `base` (the R3 runs), `grpflat` (the runs before R3), and a
-    `prelude-9b-sft` `base` run that never wrote anything."""
+    """Two models on `amcr`: `base` (the R3 runs), `grpflat` (the runs before R3); a
+    `prelude-9b-sft` `base` run that never wrote anything; and two `qwen3-14b` runs with abort
+    markers, one beside its output and one with nothing else (the quota failures of 16 Dec)."""
     runs = tmp_path / "runs"
     rows = []
 
@@ -46,13 +47,19 @@ def sweep(tmp_path):
     add("qwen-3.6-27b-it", "amcr", "base", "KW_PER_DOC_LLM_R3_qwen_36_27b_it")
     add("qwen-3.6-27b-it", "amcr", "grpflat", "KW_PER_DOC_LLM_qwen_36_27b_it")
     add("prelude-9b-sft", "amcr", "base", None)
+    add("qwen3-14b", "union", "base", "KW_PER_DOC_LLM_R3_qwen3_14b")
+    add("qwen3-14b", "teater", "base", None)
+    abort = '{"aborted": true, "abort_reason": "10 consecutive inference errors"}'
+    (runs / rows[5][1] / "CTX000000003_enriched.abort.json").write_text(abort, encoding="utf-8")
+    (runs / rows[6][1]).mkdir(parents=True)
+    (runs / rows[6][1] / "CTX000000001_enriched.abort.json").write_text(abort, encoding="utf-8")
     manifest = tmp_path / "manifest.tsv"
     with open(manifest, "w", encoding="utf-8", newline="") as fh:
         writer = csv.writer(fh, delimiter="\t", lineterminator="\n")
         writer.writerow(COLUMNS)
         writer.writerows(rows)
     scores = tmp_path / "scores"
-    done = [runs / row[1] for row in rows if (runs / row[1]).is_dir()]
+    done = [runs / row[1] for row in rows if any((runs / row[1]).glob("*_enriched.json"))]
     argv = ["--runs", *map(str, done), "--input-dir", str(SAMPLES / "DOC_LINE_CATEG")]
     argv += ["--config", str(REPO_ROOT / "llm_config.txt"), "--out", str(scores)]
     assert sc.main(argv) == 0
@@ -68,11 +75,11 @@ def test_every_planned_run_gets_a_row_and_a_missing_one_says_so(sweep):
     manifest, scores = sweep
     assert _load_table().main(["--manifest", str(manifest), "--scores", str(scores)]) == 0
     rows = _table_rows(scores)
-    assert len(rows) == 5
+    assert len(rows) == 7
     assert rows["KW_PER_DOC_LLM_amcr_base_prelude_9b_sft"]["status"] == "no output"
     base = rows["KW_PER_DOC_LLM_amcr_base_qwen_38_27b_it"]
     assert (base["status"], base["expected"], base["missing"]) == ("ok", "11", "0")
-    assert "| KW_PER_DOC_LLM_amcr_base_prelude_9b_sft | no output |" in (
+    assert "| 5 | KW_PER_DOC_LLM_amcr_base_prelude_9b_sft | no output |" in (
         scores / "sweep_table.md"
     ).read_text(encoding="utf-8")
 
@@ -102,3 +109,26 @@ def test_the_table_never_carries_a_lines_text(sweep):
 def test_without_a_manifest_it_stops(tmp_path, capsys):
     code = _load_table().main(["--manifest", str(tmp_path / "none.tsv"), "--scores", str(tmp_path)])
     assert code == 2 and "no manifest" in capsys.readouterr().err
+
+
+def test_the_runs_to_redo_are_listed_for_sbatch_array(sweep):
+    """Not complete: no output, or an abort marker even beside output. The complete runs are left
+    out, and the list is ranges, as `--array` takes it."""
+    manifest, scores = sweep
+    _load_table().main(["--manifest", str(manifest), "--scores", str(scores)])
+    rows = _table_rows(scores)
+    assert rows["KW_PER_DOC_LLM_union_base_qwen3_14b"]["status"] == "aborted"
+    assert rows["KW_PER_DOC_LLM_teater_base_qwen3_14b"]["status"] == "aborted"
+    assert rows["KW_PER_DOC_LLM_union_base_qwen3_14b"]["abort_markers"] == "1"
+    assert (scores / "rerun_tasks.txt").read_text(encoding="utf-8") == "5-7\n"
+    text = (scores / "sweep_table.md").read_text(encoding="utf-8")
+    assert "3 to re-run: `ARRAY=$(cat scores/rerun_tasks.txt) bash submit_sweep.sh`" in text
+
+
+@pytest.mark.parametrize(
+    "done, expected",
+    [((), "1-9"), ((1, 4, 7), "2-3,5-6,8-9"), (tuple(range(1, 10)), "")],
+)
+def test_the_task_list_is_compact(done, expected):
+    rows = [{"idx": str(i), "status": "ok" if i in done else "no output"} for i in range(1, 10)]
+    assert _load_table().rerun_tasks(rows) == expected

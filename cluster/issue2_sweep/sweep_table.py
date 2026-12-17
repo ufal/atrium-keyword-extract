@@ -10,7 +10,10 @@ and the runs' `*_enriched.json` through `score_categories.read_run`. Writes:
   no-shared-word picks, confidence spread, agreement with the same model's `base` run on the
   same vocabulary (top term, and the overlap of the term sets), and the gold columns;
 * `sweep_table.md` — the runs without a complete result, the three vocabularies at the release
-  defaults, each setup variant against its base, and the agreement between models.
+  defaults, each setup variant against its base, and the agreement between models;
+* `rerun_tasks.txt` — the manifest's task numbers of the runs that are not complete (no output, an
+  abort marker, missing lines), as `sbatch --array` takes them (`2,3,5-49`); empty when all are.
+  `ARRAY=$(cat scores/rerun_tasks.txt) bash submit_sweep.sh` re-runs just those.
 
 Like `score_categories.py`, it names runs, labels and counts and never copies a line's text,
 so its output may leave the cluster (atrium-project#16). It imports `score_categories` from the
@@ -49,6 +52,7 @@ COLUMNS = [
     "vocab",
     "variant",
     "status",
+    "abort_markers",
     "documents",
     "expected",
     "produced",
@@ -119,13 +123,21 @@ def build(manifest: Path, scores: Path, sc: Any) -> Tuple[List[Dict[str, Any]], 
     for r in plan:
         name = r["run"]
         s = scored.get(name, {})
-        row: Dict[str, Any] = {k: r[k] for k in ("run", "model", "vocab", "variant")}
+        row: Dict[str, Any] = {k: r[k] for k in ("idx", "run", "model", "vocab", "variant")}
+        out = Path(r["output_dir"])
+        row["abort_markers"] = len(list(out.glob("*.abort.json"))) if out.is_dir() else 0
+        row["has_output"] = name in loaded
         if name not in loaded:
-            row["status"] = "no output"
+            row["status"] = "aborted" if row["abort_markers"] else "no output"
             rows.append(row)
             continue
         missing = int(s.get("missing") or 0)
-        row["status"] = "ok" if s and missing == 0 else ("not scored" if not s else "incomplete")
+        if row["abort_markers"]:
+            row["status"] = "aborted"
+        else:
+            row["status"] = (
+                "ok" if s and missing == 0 else ("not scored" if not s else "incomplete")
+            )
         for key in (
             "documents",
             "expected",
@@ -201,7 +213,22 @@ def _table(header: Sequence[str], body: Sequence[Sequence[str]]) -> str:
     return "\n".join(lines)
 
 
-def markdown(rows: List[Dict[str, Any]], between: Dict[str, Any], gold: bool) -> str:
+def rerun_tasks(rows: Sequence[Dict[str, Any]]) -> str:
+    """The task numbers of the runs that are not complete, as ranges for `sbatch --array`."""
+    numbers = sorted({int(r["idx"]) for r in rows if r.get("status") != "ok"})
+    spans: List[str] = []
+    first = None
+    for i, n in enumerate(numbers):
+        first = n if first is None else first
+        if i + 1 == len(numbers) or numbers[i + 1] != n + 1:
+            spans.append(str(first) if first == n else f"{first}-{n}")
+            first = None
+    return ",".join(spans)
+
+
+def markdown(
+    rows: List[Dict[str, Any]], between: Dict[str, Any], gold: bool, rerun_hint: str = ""
+) -> str:
     by = {(r["model"], r["vocab"], r["variant"]): r for r in rows}
     models = [m for m in TOP5 if any(r["model"] == m for r in rows)]
     models += sorted({r["model"] for r in rows} - set(TOP5))
@@ -216,12 +243,23 @@ def markdown(rows: List[Dict[str, Any]], between: Dict[str, Any], gold: bool) ->
     out += ["", "## Runs without a complete result", ""]
     out.append(
         _table(
-            ["run", "status", "missing lines"],
-            [[r["run"], r.get("status", ""), r.get("missing", "")] for r in bad],
+            ["task", "run", "status", "missing lines", "abort markers"],
+            [
+                [
+                    r["idx"],
+                    r["run"],
+                    r.get("status", ""),
+                    r.get("missing", ""),
+                    r["abort_markers"] or "",
+                ]
+                for r in bad
+            ],
         )
         if bad
         else "None."
     )
+    if bad and rerun_hint:
+        out += ["", f"{len(bad)} to re-run: {rerun_hint}"]
 
     header = [
         "model",
@@ -241,7 +279,7 @@ def markdown(rows: List[Dict[str, Any]], between: Dict[str, Any], gold: bool) ->
     for m in models:
         for v in VOCABS:
             r = by.get((m, v, "base"))
-            if not r or r.get("status") == "no output":
+            if not r or not r.get("has_output"):
                 continue
             line = [
                 m,
@@ -283,7 +321,7 @@ def markdown(rows: List[Dict[str, Any]], between: Dict[str, Any], gold: bool) ->
             base = by.get((m, v, "base"))
             for var in VARIANTS[1:]:
                 r = by.get((m, v, var))
-                if not r or not base or r.get("status") == "no output":
+                if not r or not base or not r.get("has_output"):
                     continue
                 line = [
                     m,
@@ -346,13 +384,20 @@ def main(argv: Any = None) -> int:
     gold = (args.scores / "ranked_scores.csv").is_file()
     out = args.out or args.scores
     out.mkdir(parents=True, exist_ok=True)
+    tasks = rerun_tasks(rows)
+    (out / "rerun_tasks.txt").write_text(tasks + "\n" if tasks else "", encoding="utf-8")
+    submit = "submit_smoke.sh" if args.manifest.name == "manifest_smoke.tsv" else "submit_sweep.sh"
+    hint = f"`ARRAY=$(cat {out.name}/rerun_tasks.txt) bash {submit}`, from the run folder"
     buf = io.StringIO(newline="")
     writer = csv.DictWriter(buf, fieldnames=COLUMNS, extrasaction="ignore", lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)
     (out / "sweep_table.csv").write_text(buf.getvalue(), encoding="utf-8")
-    (out / "sweep_table.md").write_text(markdown(rows, between, gold), encoding="utf-8")
-    print(f"[table] {out}/sweep_table.md, sweep_table.csv: {len(rows)} runs")
+    (out / "sweep_table.md").write_text(markdown(rows, between, gold, hint), encoding="utf-8")
+    print(
+        f"[table] {out}/sweep_table.md, sweep_table.csv, rerun_tasks.txt: {len(rows)} runs, "
+        f"{sum(r.get('status') != 'ok' for r in rows)} to re-run"
+    )
     return 0
 
 
