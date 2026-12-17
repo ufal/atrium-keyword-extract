@@ -4,8 +4,11 @@
 # =============================================================================
 # Run on the login node, from a `research` checkout (README.md beside this script):
 #
-#   HF_HOME=<the cache of the October runs> HF_TOKEN=<token> \
+#   HF_TOKEN=<token> PARTITION=<partitions> CONSTRAINT=<features> EXCLUDE=<nodes> \
 #     bash cluster/issue2_sweep/setup.sh
+#
+# Every cache, the model weights included, goes under CACHE_ROOT (cache_env.sh; default
+# /lnet/work/projects/atrium/cache). A re-run sets RUN_ROOT to the earlier run's folder.
 #
 # What it does, stopping at the first problem:
 #   1. checks the checkout it sits in: `research` (score_categories.py, llm_run.py --vocab),
@@ -34,24 +37,31 @@ VENV=${VENV:-$GITHUB_DIR/atrium-keyword-extract/venv-ke}
 SMOKE_DOC=${SMOKE_DOC:-CTX199405706}
 # 1 = also the two December 2026 models (EuroLLM 22B on AMČR, Prelude 9B on all three).
 NEW_MODELS=${NEW_MODELS:-1}
-# 0 = do not fetch weights (they are already in HF_HOME).
+# 0 = do not fetch weights (they are already in CACHE_ROOT's hub/).
 DOWNLOAD=${DOWNLOAD:-1}
 # 1 = run from a checkout with local changes (recorded in SWEEP_INFO.txt).
 ALLOW_DIRTY=${ALLOW_DIRTY:-0}
 # Slurm settings for the submit scripts: copy partition and constraint from the October K1 job.
 PARTITION=${PARTITION:-gpu-ms,gpu-troja}
 CONSTRAINT=${CONSTRAINT:-}
+# Nodes to leave out (sbatch --exclude), e.g. one whose GPUs failed job.sh's check.
+EXCLUDE=${EXCLUDE:-}
 SCORE_PARTITION=${SCORE_PARTITION:-cpu-ms,cpu-troja}
 MAX_PARALLEL=${MAX_PARALLEL:-6}
 TIME=${TIME:-12:00:00}
 MEM=${MEM:-96G}
 CPUS=${CPUS:-8}
 
-: "${HF_HOME:?set HF_HOME to the Hugging Face cache the October runs used (the GPU nodes read only it)}"
-export HF_HOME
-
 die() { echo "[setup] ERROR: $*" >&2; exit 1; }
 say() { echo "[setup] $*"; }
+
+# shellcheck source=cluster/issue2_sweep/cache_env.sh
+source "$SCRIPT_DIR/cache_env.sh"
+check_cache_env || die "the caches are not usable (cache_env.sh)"
+say "caches under $CACHE_ROOT (HF_HOME=$HF_HOME)"
+# The value the earlier instructions asked for, CONSTRAINT="'a|b'", still works: quotes are
+# stripped here and the option is quoted when the submit scripts are written.
+CONSTRAINT=${CONSTRAINT#[\'\"]}; CONSTRAINT=${CONSTRAINT%[\'\"]}
 
 # The five models of the R3 re-run (19 Oct), the top 5 of the #2 thread.
 TOP5=(qwen-3.8-27b-it qwen-3.8-27b-fp8 qwen-3.6-35b-moe-fp8 qwen-3.6-27b-it qwen3-14b)
@@ -235,30 +245,44 @@ PY
 fi
 
 # ── 6. what to submit ────────────────────────────────────────────────────────────
-SB_COMMON="-p $PARTITION --gres=gpu:2 --cpus-per-task=$CPUS --mem=$MEM --time=$TIME${CONSTRAINT:+ --constraint=$CONSTRAINT}"
-EXPORTS="ALL,RUN_ROOT=$RUN_ROOT,WT=$WT,VENV=$VENV,HF_HOME=$HF_HOME"
-JOB="$WT/cluster/issue2_sweep/job.sh"
-SCORE="$WT/cluster/issue2_sweep/score.sh"
+# Each value is shell-quoted where the submit scripts are written: a constraint such as
+# gpuram48G|gpuram40G is one argument to sbatch, not a pipe.
+gpu_opts=(-p "$PARTITION" --gres=gpu:2 --cpus-per-task="$CPUS" --mem="$MEM" --time="$TIME")
+[ -z "$CONSTRAINT" ] || gpu_opts+=(--constraint="$CONSTRAINT")
+[ -z "$EXCLUDE" ] || gpu_opts+=(--exclude="$EXCLUDE")
+SB_GPU=$(printf '%q ' "${gpu_opts[@]}")
+EXPORTS=$(printf '%q' "ALL,RUN_ROOT=$RUN_ROOT,WT=$WT,VENV=$VENV,CACHE_ROOT=$CACHE_ROOT,HF_HOME=$HF_HOME")
+JOB=$(printf '%q' "$WT/cluster/issue2_sweep/job.sh")
+SCORE=$(printf '%q' "$WT/cluster/issue2_sweep/score.sh")
+LOGS=$(printf '%q' "$RUN_ROOT/logs")
+Q_SMOKE_MANIFEST=$(printf '%q' "$SMOKE_MANIFEST")
+Q_MANIFEST=$(printf '%q' "$MANIFEST")
+Q_SCORES=$(printf '%q' "$RUN_ROOT/scores")
+Q_SCORES_SMOKE=$(printf '%q' "$RUN_ROOT/scores_smoke")
+Q_SCORE_PARTITION=$(printf '%q' "$SCORE_PARTITION")
 cat >"$RUN_ROOT/submit_smoke.sh" <<EOF
 #!/usr/bin/env bash
 # atrium-keyword-extract#2 sweep, smoke — written by the setup at $(date -Iseconds); research $WT_HEAD
+# ARRAY=<task list> submits only those tasks (unset: all $s; an empty list submits nothing).
 set -euo pipefail
-smoke=\$(sbatch --parsable -J kwe-i2-smoke --array=1-$s $SB_COMMON -o $RUN_ROOT/logs/%x-%A_%a.out \\
-    --export=$EXPORTS,MANIFEST=$SMOKE_MANIFEST $JOB)
-sbatch -J kwe-i2-smoke-score --dependency=afterany:\$smoke -p $SCORE_PARTITION \\
-    --cpus-per-task=2 --mem=8G --time=1:00:00 -o $RUN_ROOT/logs/%x-%j.out \\
-    --export=$EXPORTS,MANIFEST=$SMOKE_MANIFEST,SCORES=$RUN_ROOT/scores_smoke $SCORE
+smoke=\$(sbatch --parsable -J kwe-i2-smoke --array="\${ARRAY-1-$s}" $SB_GPU-o $LOGS/%x-%A_%a.out \\
+    --export=$EXPORTS,MANIFEST=$Q_SMOKE_MANIFEST $JOB)
+sbatch -J kwe-i2-smoke-score --dependency=afterany:\$smoke -p $Q_SCORE_PARTITION \\
+    --cpus-per-task=2 --mem=8G --time=1:00:00 -o $LOGS/%x-%j.out \\
+    --export=$EXPORTS,MANIFEST=$Q_SMOKE_MANIFEST,SCORES=$Q_SCORES_SMOKE $SCORE
 echo "smoke array \$smoke submitted"
 EOF
 cat >"$RUN_ROOT/submit_sweep.sh" <<EOF
 #!/usr/bin/env bash
 # atrium-keyword-extract#2 sweep — the $N_RUNS runs, after a clean smoke; GOLD=<file> adds the ranked gold.
+# ARRAY=<task list> submits only those tasks, e.g. ARRAY=\$(cat $Q_SCORES/rerun_tasks.txt);
+# an empty list (nothing to re-run) makes sbatch refuse rather than submit all.
 set -euo pipefail
-sweep=\$(sbatch --parsable -J kwe-i2-sweep --array=1-$N_RUNS%$MAX_PARALLEL $SB_COMMON -o $RUN_ROOT/logs/%x-%A_%a.out \\
-    --export=$EXPORTS,MANIFEST=$MANIFEST $JOB)
-sbatch -J kwe-i2-score --dependency=afterany:\$sweep -p $SCORE_PARTITION \\
-    --cpus-per-task=2 --mem=16G --time=2:00:00 -o $RUN_ROOT/logs/%x-%j.out \\
-    --export=$EXPORTS,MANIFEST=$MANIFEST,SCORES=$RUN_ROOT/scores\${GOLD:+,GOLD=\$GOLD} $SCORE
+sweep=\$(sbatch --parsable -J kwe-i2-sweep --array="\${ARRAY-1-$N_RUNS}%$MAX_PARALLEL" $SB_GPU-o $LOGS/%x-%A_%a.out \\
+    --export=$EXPORTS,MANIFEST=$Q_MANIFEST $JOB)
+sbatch -J kwe-i2-score --dependency=afterany:\$sweep -p $Q_SCORE_PARTITION \\
+    --cpus-per-task=2 --mem=16G --time=2:00:00 -o $LOGS/%x-%j.out \\
+    --export=$EXPORTS,MANIFEST=$Q_MANIFEST,SCORES=$Q_SCORES\${GOLD:+,GOLD=\$GOLD} $SCORE
 echo "sweep array \$sweep submitted"
 EOF
 chmod +x "$RUN_ROOT/submit_smoke.sh" "$RUN_ROOT/submit_sweep.sh"
@@ -276,3 +300,4 @@ chmod +x "$RUN_ROOT/submit_smoke.sh" "$RUN_ROOT/submit_sweep.sh"
 say "done. Next:"
 say "  bash $RUN_ROOT/submit_smoke.sh   # smoke: $s one-document runs, then their scores"
 say "  bash $RUN_ROOT/submit_sweep.sh   # after a clean smoke: $N_RUNS runs, at most $MAX_PARALLEL at once"
+say "  a re-run of the failed runs only: ARRAY=\$(cat $RUN_ROOT/scores/rerun_tasks.txt) bash $RUN_ROOT/submit_sweep.sh"

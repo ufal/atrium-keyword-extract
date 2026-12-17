@@ -17,12 +17,13 @@ that forbids them. TEATER offers 5 of the 80 composite halves, so `halvesoff` ch
 
 ## Files
 
-| File             | Runs on                            | Does                                                                                                                                                                                                                         |
-|------------------|------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `setup.sh`       | the login node                     | checks the checkout and every prompt, links the inputs (`CTX*.csv` only), writes a config per run, `manifest.tsv` (79) and `manifest_smoke.tsv` (7), fetches missing weights, writes `submit_smoke.sh` and `submit_sweep.sh` |
-| `job.sh`         | a GPU node, one array task per run | runs `llm_run.py` for its manifest row; fails on a failed document, an abort marker, a missing import or a vocabulary cut to fit the window                                                                                  |
-| `score.sh`       | a CPU node, after the array        | `score_categories.py` over the runs with output, then `sweep_table.py`                                                                                                                                                       |
-| `sweep_table.py` | anywhere                           | one row per model × vocabulary × variant, each variant against its `base`, agreement between models                                                                                                                          |
+| File             | Runs on                            | Does |
+|------------------|------------------------------------|------|
+| `setup.sh`       | the login node                     | checks the checkout, the caches and every prompt, links the inputs (`CTX*.csv` only), writes a config per run, `manifest.tsv` (79) and `manifest_smoke.tsv` (7), fetches missing weights, writes `submit_smoke.sh` and `submit_sweep.sh` |
+| `job.sh`         | a GPU node, one array task per run | checks the node's GPUs, then runs `llm_run.py` for its manifest row; fails on a failed document, an abort marker, a missing import or a vocabulary cut to fit the window |
+| `score.sh`       | a CPU node, after the array        | `score_categories.py` over the runs with output, then `sweep_table.py` |
+| `sweep_table.py` | anywhere                           | one row per model × vocabulary × variant, each variant against its `base`, agreement between models, and `rerun_tasks.txt` |
+| `cache_env.sh`   | sourced by `setup.sh` and `job.sh` | every cache under `CACHE_ROOT`, never `$HOME` |
 
 ## Commands
 
@@ -41,7 +42,7 @@ cd ../_wt/atrium-keyword-extract-research
 ```
 
 ```bash
-HF_HOME=<the HF cache of the October runs> HF_TOKEN=<token> PARTITION=<partition> CONSTRAINT=<constraint> bash cluster/issue2_sweep/setup.sh
+HF_TOKEN=<token> PARTITION=gpu-troja,gpu-ms CONSTRAINT='gpuram48G|gpuram40G' bash cluster/issue2_sweep/setup.sh
 ```
 
 ```bash
@@ -54,23 +55,40 @@ After the smoke runs end with `scores_smoke/sweep_table.md` showing 7 complete r
 bash /lnet/work/projects/atrium/ARUP/kwe_issue2_sweep_<date>/submit_sweep.sh
 ```
 
+## Re-running what failed
+
+`score.sh` writes `scores/rerun_tasks.txt`: the task numbers of the runs that are not complete (no output, an abort
+marker, missing lines). Re-run `setup.sh` with `RUN_ROOT` set to the same folder, then submit just those; a run's
+documents with output are skipped, and an earlier attempt's abort markers are moved to `logs/aborts/`:
+
+```bash
+cd /lnet/work/projects/atrium/ARUP/kwe_issue2_sweep_<date> && ARRAY=$(cat scores/rerun_tasks.txt) bash submit_sweep.sh
+```
+
+`job.sh` checks each node before the model loads: torch must see the GPUs Slurm gave the task, and bitsandbytes must
+quantize on the GPU. A node that fails names itself in the log; leave it out with `EXCLUDE=<node>` in `setup.sh`
+(`dll-4gpu3` failed both checks on 16 December).
+
 ## Variables
 
-| Variable                              | Default                                                   | Note                                                                                                                 |
-|---------------------------------------|-----------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------|
-| `HF_HOME`                             | none: required                                            | the cache the GPU nodes read offline                                                                                 |
-| `HF_TOKEN`                            | —                                                         | only to fetch the gated EuroLLM; its account must have accepted the model's terms                                    |
-| `SAMPLES`                             | `/lnet/work/projects/atrium/ARUP/samples`                 | the line tables; `stats_*.csv` are left out                                                                          |
-| `RUN_ROOT`                            | `/lnet/work/projects/atrium/ARUP/kwe_issue2_sweep_<date>` | outside every checkout: the outputs hold AMČR text (atrium-project#16)                                               |
+| Variable                              | Default                                                   | Note |
+|---------------------------------------|-----------------------------------------------------------|------|
+| `CACHE_ROOT`                          | `/lnet/work/projects/atrium/cache`                        | every cache: the weights (`hub/`), Triton, Inductor, vLLM, FlashInfer, CUDA, XDG (`cache_env.sh`); never under `$HOME`, whose quota a sweep fills |
+| `HF_HOME`                             | `CACHE_ROOT`                                              | the weights the GPU nodes read offline; an exported value is kept |
+| `HF_TOKEN`                            | —                                                         | only to fetch the gated EuroLLM; its account must have accepted the model's terms |
+| `SAMPLES`                             | `/lnet/work/projects/atrium/ARUP/samples`                 | the line tables; `stats_*.csv` are left out |
+| `RUN_ROOT`                            | `/lnet/work/projects/atrium/ARUP/kwe_issue2_sweep_<date>` | outside every checkout: the outputs hold AMČR text (atrium-project#16); set it to an earlier folder to continue there |
 | `VENV`                                | `<GITHUB>/atrium-keyword-extract/venv-ke`                 | needs `torch`, `transformers`, `lm-format-enforcer`, `bitsandbytes`, `accelerate`, and `vllm` for the two FP8 models |
-| `PARTITION`, `CONSTRAINT`             | `gpu-ms,gpu-troja`, none                                  | as the October runs had them: 2 GPUs of 24 GB a task                                                                 |
-| `SCORE_PARTITION`                     | `cpu-ms,cpu-troja`                                        | the score job                                                                                                        |
-| `MAX_PARALLEL`, `TIME`, `MEM`, `CPUS` | `6`, `12:00:00`, `96G`, `8`                               | per array                                                                                                            |
-| `NEW_MODELS`                          | `1`                                                       | `0` leaves out EuroLLM and Prelude                                                                                   |
-| `DOWNLOAD`                            | `1`                                                       | `0` skips fetching weights                                                                                           |
-| `ALLOW_DIRTY`                         | `0`                                                       | `1` runs from a checkout with local changes and records them in `SWEEP_INFO.txt`                                     |
-| `SMOKE_DOC`                           | `CTX199405706`                                            | the one-document smoke set                                                                                           |
-| `GOLD`                                | —                                                         | given to `submit_sweep.sh` (or `score.sh`), adds the ranked gold of 9 November                                       |
+| `PARTITION`, `CONSTRAINT`             | `gpu-ms,gpu-troja`, none                                  | 2 GPUs a task; a constraint such as `gpuram48G\|gpuram40G` is passed to `sbatch` as one argument |
+| `EXCLUDE`                             | none                                                      | nodes to leave out (`sbatch --exclude`) |
+| `ARRAY`                               | all tasks                                                 | given to `submit_*.sh`: the tasks to submit, as `--array` takes them |
+| `SCORE_PARTITION`                     | `cpu-ms,cpu-troja`                                        | the score job |
+| `MAX_PARALLEL`, `TIME`, `MEM`, `CPUS` | `6`, `12:00:00`, `96G`, `8`                               | per array |
+| `NEW_MODELS`                          | `1`                                                       | `0` leaves out EuroLLM and Prelude |
+| `DOWNLOAD`                            | `1`                                                       | `0` skips fetching weights |
+| `ALLOW_DIRTY`                         | `0`                                                       | `1` runs from a checkout with local changes and records them in `SWEEP_INFO.txt` |
+| `SMOKE_DOC`                           | `CTX199405706`                                            | the one-document smoke set |
+| `GOLD`                                | —                                                         | given to `submit_sweep.sh` (or `score.sh`), adds the ranked gold of 9 November |
 
 Only `RUN_ROOT/scores` and `RUN_ROOT/scores_smoke` may leave the cluster: they name runs, labels and counts, never a
 line's text.
