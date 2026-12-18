@@ -12,8 +12,14 @@ and the runs' `*_enriched.json` through `score_categories.read_run`. Writes:
 * `sweep_table.md` — the runs without a complete result, the three vocabularies at the release
   defaults, each setup variant against its base, and the agreement between models;
 * `rerun_tasks.txt` — the manifest's task numbers of the runs that are not complete (no output, an
-  abort marker, missing lines), as `sbatch --array` takes them (`2,3,5-49`); empty when all are.
-  `ARRAY=$(cat scores/rerun_tasks.txt) bash submit_sweep.sh` re-runs just those.
+  abort marker, missing lines, a task cancelled or out of time), as `sbatch --array` takes them
+  (`2,3,5-49`); empty when all are. `ARRAY=$(cat scores/rerun_tasks.txt) bash submit_sweep.sh`
+  re-runs just those. A run job.sh ended as `model_failed` (the model's answer on a line could not
+  be read, e.g. a generation that ran to the token cap) or `vocab_cut` is not listed: greedy
+  decoding and the same window would repeat it. It is reported, and its other documents scored.
+
+job.sh writes how each task ended to RUN_ROOT/status/<run>.json (RUN_ROOT: the manifest's folder);
+a run without one is judged from its outputs alone.
 
 Like `score_categories.py`, it names runs, labels and counts and never copies a line's text,
 so its output may leave the cluster (atrium-project#16). It imports `score_categories` from the
@@ -28,6 +34,7 @@ from __future__ import annotations
 import argparse
 import csv
 import io
+import json
 import sys
 from itertools import combinations
 from pathlib import Path
@@ -35,6 +42,11 @@ from statistics import mean
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+#: Statuses a re-run would only repeat: greedy decoding gives the same unreadable answer, and the
+#: same window cuts the same vocabulary.
+NOT_RERUN = ("model failed", "vocab cut")
+#: job.sh's end states (RUN_ROOT/status/<run>.json) that decide a run's status on their own.
+JOB_STATES = {"model_failed": "model failed", "vocab_cut": "vocab cut", "started": "started"}
 TOP5 = (
     "qwen-3.8-27b-it",
     "qwen-3.8-27b-fp8",
@@ -53,6 +65,7 @@ COLUMNS = [
     "variant",
     "status",
     "abort_markers",
+    "failed_documents",
     "documents",
     "expected",
     "produced",
@@ -118,6 +131,7 @@ def build(manifest: Path, scores: Path, sc: Any) -> Tuple[List[Dict[str, Any]], 
         if out.is_dir() and any(out.glob("*_enriched.json")):
             loaded[row["run"]] = sc.read_run(out)
 
+    status_dir = manifest.parent / "status"
     base_of = {(r["model"], r["vocab"]): r["run"] for r in plan if r["variant"] == "base"}
     rows: List[Dict[str, Any]] = []
     for r in plan:
@@ -127,12 +141,17 @@ def build(manifest: Path, scores: Path, sc: Any) -> Tuple[List[Dict[str, Any]], 
         out = Path(r["output_dir"])
         row["abort_markers"] = len(list(out.glob("*.abort.json"))) if out.is_dir() else 0
         row["has_output"] = name in loaded
+        job = _job_state(status_dir / f"{name}.json")
+        row["failed_documents"] = "; ".join(job.get("failed_documents") or [])
         if name not in loaded:
-            row["status"] = "aborted" if row["abort_markers"] else "no output"
+            row["status"] = JOB_STATES.get(job.get("state"), "")
+            row["status"] = row["status"] or ("aborted" if row["abort_markers"] else "no output")
             rows.append(row)
             continue
         missing = int(s.get("missing") or 0)
-        if row["abort_markers"]:
+        if job.get("state") in JOB_STATES:
+            row["status"] = JOB_STATES[job["state"]]
+        elif row["abort_markers"]:
             row["status"] = "aborted"
         else:
             row["status"] = (
@@ -213,9 +232,23 @@ def _table(header: Sequence[str], body: Sequence[Sequence[str]]) -> str:
     return "\n".join(lines)
 
 
+def _job_state(path: Path) -> Dict[str, Any]:
+    """job.sh's record of how a task ended; empty when there is none (or it cannot be read)."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _to_rerun(row: Dict[str, Any]) -> bool:
+    return row.get("status") not in ("ok", *NOT_RERUN)
+
+
 def rerun_tasks(rows: Sequence[Dict[str, Any]]) -> str:
-    """The task numbers of the runs that are not complete, as ranges for `sbatch --array`."""
-    numbers = sorted({int(r["idx"]) for r in rows if r.get("status") != "ok"})
+    """The task numbers of the runs to re-run, as ranges for `sbatch --array`: not complete, and
+    not a failure a re-run would repeat (NOT_RERUN)."""
+    numbers = sorted({int(r["idx"]) for r in rows if _to_rerun(r)})
     spans: List[str] = []
     first = None
     for i, n in enumerate(numbers):
@@ -259,7 +292,28 @@ def markdown(
         else "None."
     )
     if bad and rerun_hint:
-        out += ["", f"{len(bad)} to re-run: {rerun_hint}"]
+        todo = sum(_to_rerun(r) for r in bad)
+        if todo:
+            out += ["", f"{todo} to re-run: {rerun_hint}"]
+    repeated = [r for r in rows if r.get("status") in NOT_RERUN]
+    if repeated:
+        out += [
+            "",
+            "## Runs not re-run",
+            "",
+            "A re-run would repeat these: the model's answer on a line could not be read (`model failed`,"
+            " e.g. a generation that ran to the token cap; greedy decoding gives it again), or the"
+            " vocabulary was cut to fit the window (`vocab cut`). The documents named are missing from"
+            " the run; its other documents are scored.",
+            "",
+            _table(
+                ["task", "run", "status", "documents lost"],
+                [
+                    [r["idx"], r["run"], r["status"], r.get("failed_documents", "")]
+                    for r in repeated
+                ],
+            ),
+        ]
 
     header = [
         "model",
@@ -396,7 +450,7 @@ def main(argv: Any = None) -> int:
     (out / "sweep_table.md").write_text(markdown(rows, between, gold, hint), encoding="utf-8")
     print(
         f"[table] {out}/sweep_table.md, sweep_table.csv, rerun_tasks.txt: {len(rows)} runs, "
-        f"{sum(r.get('status') != 'ok' for r in rows)} to re-run"
+        f"{sum(_to_rerun(r) for r in rows)} to re-run"
     )
     return 0
 
