@@ -4,8 +4,10 @@
 # =============================================================================
 # Run on the login node, from a `research` checkout (README.md beside this script):
 #
-#   HF_TOKEN=<token> PARTITION=<partitions> CONSTRAINT=<features> EXCLUDE=<nodes> \
-#     bash cluster/issue2_sweep/setup.sh
+#   HF_TOKEN=<token> bash cluster/issue2_sweep/setup.sh
+#
+# The GPUs default to compute capability 8.0, 8.6 or 8.9 (CONSTRAINT) on gpu-troja and gpu-ms,
+# without the nodes in EXCLUDE; job.sh checks each node before the model loads.
 #
 # Every cache, the model weights included, goes under CACHE_ROOT (cache_env.sh; default
 # /lnet/work/projects/atrium/cache). A re-run sets RUN_ROOT to the earlier run's folder.
@@ -41,11 +43,17 @@ NEW_MODELS=${NEW_MODELS:-1}
 DOWNLOAD=${DOWNLOAD:-1}
 # 1 = run from a checkout with local changes (recorded in SWEEP_INFO.txt).
 ALLOW_DIRTY=${ALLOW_DIRTY:-0}
-# Slurm settings for the submit scripts: copy partition and constraint from the October K1 job.
-PARTITION=${PARTITION:-gpu-ms,gpu-troja}
-CONSTRAINT=${CONSTRAINT:-}
-# Nodes to leave out (sbatch --exclude), e.g. one whose GPUs failed job.sh's check.
-EXCLUDE=${EXCLUDE:-}
+# Slurm settings for the submit scripts.
+PARTITION=${PARTITION:-gpu-troja,gpu-ms}
+# Ampere and Ada (A30, A100, A40, L40, RTX 3090): the bf16 and FP8 (Marlin) kernels and the CUDA
+# build of bitsandbytes the models need. job.sh also checks each GPU's memory (MIN_GPU_GB).
+CONSTRAINT=${CONSTRAINT-gpu_cc8.0|gpu_cc8.6|gpu_cc8.9}
+# Nodes to leave out (sbatch --exclude); EXCLUDE= keeps all. On 16-17 December dll-4gpu3 loaded
+# bitsandbytes' CPU-only build and showed vLLM one GPU of two; on tdll-3gpu1 the two GPUs crawled
+# (~5,400 s a line) and vLLM's ranks timed out.
+EXCLUDE=${EXCLUDE-dll-4gpu3,tdll-3gpu1}
+# The least memory a GPU may have (GiB); a GPU with less fails job.sh's check.
+MIN_GPU_GB=${MIN_GPU_GB:-22}
 SCORE_PARTITION=${SCORE_PARTITION:-cpu-ms,cpu-troja}
 MAX_PARALLEL=${MAX_PARALLEL:-6}
 TIME=${TIME:-12:00:00}
@@ -62,6 +70,7 @@ say "caches under $CACHE_ROOT (HF_HOME=$HF_HOME)"
 # The value the earlier instructions asked for, CONSTRAINT="'a|b'", still works: quotes are
 # stripped here and the option is quoted when the submit scripts are written.
 CONSTRAINT=${CONSTRAINT#[\'\"]}; CONSTRAINT=${CONSTRAINT%[\'\"]}
+say "GPUs: partition $PARTITION, constraint ${CONSTRAINT:-none}, excluded ${EXCLUDE:-none}, at least ${MIN_GPU_GB} GiB each"
 
 # The five models of the R3 re-run (19 Oct), the top 5 of the #2 thread.
 TOP5=(qwen-3.8-27b-it qwen-3.8-27b-fp8 qwen-3.6-35b-moe-fp8 qwen-3.6-27b-it qwen3-14b)
@@ -251,7 +260,7 @@ gpu_opts=(-p "$PARTITION" --gres=gpu:2 --cpus-per-task="$CPUS" --mem="$MEM" --ti
 [ -z "$CONSTRAINT" ] || gpu_opts+=(--constraint="$CONSTRAINT")
 [ -z "$EXCLUDE" ] || gpu_opts+=(--exclude="$EXCLUDE")
 SB_GPU=$(printf '%q ' "${gpu_opts[@]}")
-EXPORTS=$(printf '%q' "ALL,RUN_ROOT=$RUN_ROOT,WT=$WT,VENV=$VENV,CACHE_ROOT=$CACHE_ROOT,HF_HOME=$HF_HOME")
+EXPORTS=$(printf '%q' "ALL,RUN_ROOT=$RUN_ROOT,WT=$WT,VENV=$VENV,CACHE_ROOT=$CACHE_ROOT,HF_HOME=$HF_HOME,MIN_GPU_GB=$MIN_GPU_GB")
 JOB=$(printf '%q' "$WT/cluster/issue2_sweep/job.sh")
 SCORE=$(printf '%q' "$WT/cluster/issue2_sweep/score.sh")
 LOGS=$(printf '%q' "$RUN_ROOT/logs")

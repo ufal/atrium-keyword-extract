@@ -7,6 +7,7 @@ runs as `base`, their earlier runs as a variant, and one planned run with no out
 
 import csv
 import importlib.util
+import json
 import shutil
 from pathlib import Path
 
@@ -132,3 +133,34 @@ def test_the_runs_to_redo_are_listed_for_sbatch_array(sweep):
 def test_the_task_list_is_compact(done, expected):
     rows = [{"idx": str(i), "status": "ok" if i in done else "no output"} for i in range(1, 10)]
     assert _load_table().rerun_tasks(rows) == expected
+
+
+def _job_state(manifest, run, state, failed=()):
+    status = manifest.parent / "status"
+    status.mkdir(exist_ok=True)
+    record = {"run": run, "state": state, "exit": 1, "failed_documents": list(failed)}
+    (status / f"{run}.json").write_text(json.dumps(record), encoding="utf-8")
+
+
+def test_a_run_the_model_failed_is_reported_and_not_rerun(sweep):
+    """job.sh's `model_failed` (the model's answer could not be read; greedy decoding repeats it)
+    is reported with its lost document and kept out of the re-run list; `started` (cancelled or out
+    of time) is re-run although its outputs look complete."""
+    manifest, scores = sweep
+    _job_state(
+        manifest, "KW_PER_DOC_LLM_amcr_grpflat_qwen_38_27b_it", "model_failed", ["CTX000000002.csv"]
+    )
+    _job_state(manifest, "KW_PER_DOC_LLM_amcr_grpflat_qwen_36_27b_it", "started")
+    _load_table().main(["--manifest", str(manifest), "--scores", str(scores)])
+    rows = _table_rows(scores)
+    failed = rows["KW_PER_DOC_LLM_amcr_grpflat_qwen_38_27b_it"]
+    assert (failed["status"], failed["failed_documents"]) == ("model failed", "CTX000000002.csv")
+    assert rows["KW_PER_DOC_LLM_amcr_grpflat_qwen_36_27b_it"]["status"] == "started"
+    assert (scores / "rerun_tasks.txt").read_text(encoding="utf-8") == "4-7\n"
+    text = (scores / "sweep_table.md").read_text(encoding="utf-8")
+    assert "## Runs not re-run" in text
+    assert (
+        "| 2 | KW_PER_DOC_LLM_amcr_grpflat_qwen_38_27b_it | model failed | CTX000000002.csv |"
+        in text
+    )
+    assert "4 to re-run:" in text
